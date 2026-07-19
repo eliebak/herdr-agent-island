@@ -51,8 +51,25 @@ struct HerdrIslandApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = FleetStore()
+    private var islandController: IslandWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.start()
+        store.onIslandToggle = { [weak self] visible in self?.setIslandVisible(visible) }
+        if store.islandVisible {
+            setIslandVisible(true)
+        }
+    }
+
+    private func setIslandVisible(_ visible: Bool) {
+        if visible {
+            if islandController == nil {
+                islandController = IslandWindowController(store: store)
+            }
+            islandController?.show()
+        } else {
+            islandController?.hide()
+            islandController = nil
+        }
     }
 }

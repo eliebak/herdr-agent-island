@@ -19,6 +19,16 @@ final class FleetStore {
     let notifier = Notifier()
     let activator = TerminalActivator()
 
+    /// Whether the floating notch island is shown. Persisted; the app
+    /// delegate owns the actual window and reacts through `onIslandToggle`.
+    var islandVisible: Bool = UserDefaults.standard.object(forKey: "ShowIsland") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(islandVisible, forKey: "ShowIsland")
+            onIslandToggle?(islandVisible)
+        }
+    }
+    @ObservationIgnored var onIslandToggle: ((Bool) -> Void)?
+
     private var statusByPane: [String: AgentStatus] = [:]
     private var hasLoadedOnce = false
     private var stream: EventStream?

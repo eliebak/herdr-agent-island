@@ -1,0 +1,234 @@
+import AppKit
+import SwiftUI
+
+/// Floating island window machinery.
+/// Adapted from Agent Island (github.com/tristan666666/agent-island, MIT,
+/// © 2026 Eric Park): BorderlessFloatingWindow, IslandHostingView's
+/// hitTest/acceptsFirstMouse, and IslandWindowController's click-through
+/// mouse tracking, screen-change repositioning, and screen-lock hiding.
+final class BorderlessFloatingWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Hosting view that only captures mouse events when the cursor is over the
+/// visible island shape; anywhere else in the (much larger, transparent)
+/// window frame, hitTest returns nil so clicks pass through.
+final class IslandHostingView: NSHostingView<IslandRootView> {
+    private let model: IslandModel
+
+    init(rootView: IslandRootView, model: IslandModel) {
+        self.model = model
+        super.init(rootView: rootView)
+    }
+
+    @MainActor required dynamic init(rootView: IslandRootView) {
+        fatalError("Use init(rootView:model:)")
+    }
+
+    @MainActor required dynamic init?(coder: NSCoder) {
+        fatalError("init(coder:) not used")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let b = bounds
+        let size = model.size
+        let rect = NSRect(
+            x: b.midX - size.width / 2,
+            y: b.maxY - size.height,
+            width: size.width,
+            height: size.height
+        )
+        return rect.contains(point) ? super.hitTest(point) : nil
+    }
+
+    /// The user hovers in from another focused app and expects the first
+    /// click to act, not to just focus this window.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+@MainActor
+final class IslandWindowController {
+    let window: NSWindow
+    let model: IslandModel
+
+    private var localMouseMonitor: Any?
+    private var globalMouseMonitor: Any?
+    private var trackingTimer: Timer?
+    private var screenChangeObserver: NSObjectProtocol?
+    private var lockObserver: NSObjectProtocol?
+    private var unlockObserver: NSObjectProtocol?
+    private var hasSeenMouseEvent = false
+
+    /// Transparent and click-through outside the island shape, so the
+    /// headroom for the expanded state costs nothing.
+    static let windowSize = CGSize(width: 900, height: 600)
+
+    init(store: FleetStore) {
+        let notch = NotchInfo.detect(from: Self.targetScreen())
+        self.model = IslandModel(notch: notch)
+
+        window = BorderlessFloatingWindow(
+            contentRect: NSRect(origin: .zero, size: Self.windowSize),
+            styleMask: [.borderless, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.level = .popUpMenu
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        window.isMovable = false
+
+        let host = IslandHostingView(
+            rootView: IslandRootView(model: model, store: store),
+            model: model
+        )
+        host.autoresizingMask = [.width, .height]
+        window.contentView = host
+    }
+
+    func show() {
+        repositionForCurrentScreen()
+        window.orderFrontRegardless()
+        installMouseTracking()
+        observeScreenChanges()
+        observeSessionState()
+    }
+
+    func hide() {
+        teardownObservers()
+        window.orderOut(nil)
+    }
+
+    deinit {
+        if let m = globalMouseMonitor { NSEvent.removeMonitor(m) }
+        if let m = localMouseMonitor { NSEvent.removeMonitor(m) }
+        if let o = screenChangeObserver { NotificationCenter.default.removeObserver(o) }
+        if let o = lockObserver { DistributedNotificationCenter.default().removeObserver(o) }
+        if let o = unlockObserver { DistributedNotificationCenter.default().removeObserver(o) }
+        trackingTimer?.invalidate()
+    }
+
+    private func teardownObservers() {
+        if let m = globalMouseMonitor { NSEvent.removeMonitor(m); globalMouseMonitor = nil }
+        if let m = localMouseMonitor { NSEvent.removeMonitor(m); localMouseMonitor = nil }
+        if let o = screenChangeObserver { NotificationCenter.default.removeObserver(o); screenChangeObserver = nil }
+        if let o = lockObserver { DistributedNotificationCenter.default().removeObserver(o); lockObserver = nil }
+        if let o = unlockObserver { DistributedNotificationCenter.default().removeObserver(o); unlockObserver = nil }
+        trackingTimer?.invalidate()
+        trackingTimer = nil
+    }
+
+    /// Prefer the built-in notched screen; otherwise the main display.
+    private static func targetScreen() -> NSScreen? {
+        NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main
+    }
+
+    /// Click-through for everything outside the visible shape: watch the
+    /// cursor globally and flip ignoresMouseEvents. The hitTest override
+    /// alone isn't enough — without this, the window still steals focus on
+    /// click even when hitTest returns nil.
+    private func installMouseTracking() {
+        window.ignoresMouseEvents = true
+
+        let handler: (NSEvent) -> Void = { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.hasSeenMouseEvent = true
+                self.invalidateTrackingTimerIfReady()
+                self.updateMouseEventsBasedOnCursor()
+            }
+        }
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved], handler: handler)
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { event in
+            handler(event)
+            return event
+        }
+
+        // Safety net for a cursor already inside the shape at launch;
+        // self-invalidates once real mouseMoved events flow.
+        trackingTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in self.updateMouseEventsBasedOnCursor() }
+        }
+    }
+
+    private func invalidateTrackingTimerIfReady() {
+        guard hasSeenMouseEvent, let timer = trackingTimer else { return }
+        timer.invalidate()
+        trackingTimer = nil
+    }
+
+    private func updateMouseEventsBasedOnCursor() {
+        let cursor = NSEvent.mouseLocation
+        let win = window.frame
+        let local = NSPoint(x: cursor.x - win.minX, y: cursor.y - win.minY)
+
+        let size = model.size
+        let rect = NSRect(
+            x: win.width / 2 - size.width / 2,
+            y: win.height - size.height,
+            width: size.width,
+            height: size.height
+        )
+        let inside = rect.contains(local)
+        if window.ignoresMouseEvents == inside {
+            window.ignoresMouseEvents = !inside
+        }
+        if inside && !window.isKeyWindow {
+            window.makeKey()
+        }
+    }
+
+    private func observeScreenChanges() {
+        screenChangeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.repositionForCurrentScreen() }
+        }
+    }
+
+    /// Hide while the screen is locked so the island doesn't ride the
+    /// lock-screen slide animation.
+    private func observeSessionState() {
+        let dc = DistributedNotificationCenter.default()
+        lockObserver = dc.addObserver(
+            forName: NSNotification.Name("com.apple.screenIsLocked"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.window.orderOut(nil) }
+        }
+        unlockObserver = dc.addObserver(
+            forName: NSNotification.Name("com.apple.screenIsUnlocked"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.window.alphaValue = 0
+                self.window.orderFrontRegardless()
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.4
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    self.window.animator().alphaValue = 1
+                }
+            }
+        }
+    }
+
+    private func repositionForCurrentScreen() {
+        guard let screen = Self.targetScreen() else { return }
+        model.updateNotch(NotchInfo.detect(from: screen))
+        let size = Self.windowSize
+        let frame = screen.frame
+        window.setFrame(
+            NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height, width: size.width, height: size.height),
+            display: true
+        )
+    }
+}

@@ -1,7 +1,8 @@
 # Herdr Island
 
-A tiny native macOS menu-bar app for ambient awareness of your [herdr](https://herdr.dev) agent fleet — an Agent-Island-style monitor where herdr is the single source of truth.
+A tiny native macOS app for ambient awareness of your [herdr](https://herdr.dev) agent fleet — an Agent-Island-style monitor where herdr is the single source of truth.
 
+- **Notch island**: a floating black island over the physical notch (top-center pill on external displays) showing working / done / blocked counts, expanding on hover to the full fleet list. Click-through everywhere outside the visible shape; hides while the screen is locked; toggle it from the menu-bar panel footer (persisted as the `ShowIsland` default). Window machinery adapted from [Agent Island](https://github.com/tristan666666/agent-island) (MIT, © 2026 Eric Park).
 - **Menu bar at-a-glance state**: working count, `✓N` finished-unseen, `!N` blocked (icon switches to a warning triangle when anything is blocked).
 - **Fleet panel**: agents grouped by workspace — status glyph (pulsing green while working), live topic, agent kind, tab label. Dark-mode aware, zero dependencies.
 - **Notifications** when an agent finishes (`done`) or needs input (`blocked`). Visual only — no sounds. Suppressed when you're already looking at that pane; auto-cleared when the pane is seen.
@@ -42,6 +43,7 @@ swift run                          # menu bar UI without the bundle (notificatio
 |---|---|
 | Terminal to activate | `defaults write com.eliebakouch.herdr-island TerminalApp Ghostty` (app name or full `.app` path); delete to re-enable auto-detection |
 | Socket path | inherits `$HERDR_SOCKET_PATH` if launched from inside herdr; defaults to `~/.config/herdr/herdr.sock` |
+| Notch island | "Hide island" / "Show island" in the panel footer, or `defaults write com.eliebakouch.herdr-island ShowIsland -bool false` |
 
 ## Uninstall
 
