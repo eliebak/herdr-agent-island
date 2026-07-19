@@ -1,0 +1,68 @@
+# Agent Island for Herdr — Research Report
+
+Date: 2026-07-20. Goal: a clean macOS menu-bar app giving ambient awareness of the Herdr agent fleet (statuses, done/blocked notifications, click → terminal frontmost on the exact pane).
+
+## 1. Landscape survey
+
+From https://agent-island.dev/compare/ plus web search:
+
+| Product | UI approach | Data source | Open source | Notes |
+|---|---|---|---|---|
+| **Agent Island** | Notch "island": borderless transparent NSWindow pinned over the physical notch, + a conventional MenuBarExtra menu | Filesystem polling of Claude Code / Codex session logs (`~/.claude/projects/**/*.jsonl`, `~/.codex/sessions`), state derived from mtime + transcript tail | **MIT** (github.com/tristan666666/agent-island) | Swift/SwiftUI, 129 files / ~18k LOC, built with plain `swiftc` (no Xcode project). Foreground turn-alarm, usage tracking, Sparkle updater. The visual-quality benchmark. |
+| **Vibe Island** | Notch UI | 25 agent types | No — $14.99 | Most features (approval from notch, SSH remote), closed. |
+| **CodexBar** | Menu bar | 60+ provider usage APIs | Yes | Usage/quota tracker, not a session monitor. |
+| **ccusage** | CLI | Claude logs | Yes | Reporting only. |
+| **AgentNotch** (AppGram) | Notch (falls back to menu bar) | OTLP telemetry on :4318 — requires configuring each tool to emit telemetry | MIT | Swift. Nice notch mechanics; data path wrong for herdr. |
+| **so-agentbar / AgentPeek / ClaudeBar / Claude-Usage-Tracker / ClaudeUsageBar** | Menu bar (some with notch HUD) | Claude/Codex logs or usage APIs | mixed | All usage-tracker variants; none know about herdr. |
+| **herdr-remote / Herdi.app** (dcolinmorgan) | MenuBarExtra `.window` panel, 360×480 SwiftUI | Polls `herdr pane list` CLI every 2 s (direct mode) or WebSocket relay on :8375 | **AGPL-3.0** | The only herdr-native one. Tiny (6 files, ~980 LOC, zero deps, pure `swift build`). Menu-bar only, no notch; focus = `herdr pane focus`. |
+
+## 2. Fork vs fresh — decision: **build fresh, steal patterns**
+
+- **Herdi.app** is architecturally exactly what we want (SwiftPM, MenuBarExtra window panel, @Observable store, `UNUserNotificationCenter`, focus via herdr CLI) but it is **AGPL** (copyleft), carries relay/SSH/keychain machinery we don't need, and its data path (CLI `Process` polling every 2 s + reading panes over ssh) is weaker than herdr's socket API. → **Reference, not fork.**
+- **Agent Island** is MIT but 18k LOC of Claude/Codex log-scraping, usage, cost and Sparkle code — the herdr-relevant part is ~0%. Its reusable assets are the notch window machinery (`NotchInfo.swift`, `IslandWindowController.swift`) and terminal focusing via AppleScript — the latter unnecessary since herdr owns pane focus. → **Reference for visual quality; MIT-borrowable later if we add a notch island.**
+- The app we need is ~1k LOC of fresh Swift. Writing it fresh keeps the license clean (MIT-able), the dependency count at zero, and lets the data layer sit on herdr's socket instead of CLI polling.
+
+**Framework: native Swift + SwiftUI** (SwiftPM executable, macOS 14+, zero dependencies, no Xcode project — `swift build` + a small script assembles the `.app` bundle). Rust (Tauri/egui) and Electron were rejected: Electron is ~150 MB of runtime for a list; Tauri still needs a webview and gets a worse menu-bar story; every polished app in this niche (Agent Island, AgentNotch, Herdi) is Swift for a reason. MenuBarExtra `.window` gives an Agent-Island-quality panel with system material + dark mode for free.
+
+MVP ships as a **menu-bar panel** (not a notch island): it works on every Mac/monitor, and it's what Herdi/most competitors do. The notch-island window is a possible v2 — Agent Island's `NotchInfo.swift` + `BorderlessFloatingWindow` are MIT and drop-in. (50/50 call resolved per instructions toward Agent Island quality *of the panel*, not the notch gimmick; noted here.)
+
+## 3. Herdr integration surface (verified against source at `~/src/tries/2026-07-18-herdr/herdr` and live probing of v0.7.4)
+
+### Socket API
+- Unix socket at `$HERDR_SOCKET_PATH`, default **`~/.config/herdr/herdr.sock`** (`src/api/mod.rs`, `src/session.rs`).
+- Protocol: **newline-delimited JSON** (not JSON-RPC). Request `{"id":"...","method":"agent.list","params":{}}` → one response line `{"id":"...","result":{"type":...}}` or `{"id":"...","error":{...}}`.
+- **Verified empirically: one request per connection** — the server hangs up after answering. Exception: `events.subscribe` holds the connection open and streams event lines.
+- `agent.list` → `result.agents[]` with `pane_id`, `workspace_id`, `tab_id`, `agent` ("claude"), `name`, `agent_status` ∈ `idle|working|blocked|done|unknown`, `terminal_title_stripped` (**the live topic**), `focused`, `cwd`, `state_labels`. IDs only — join `workspace.list` (has `label`, `number`, aggregated `agent_status`) and `tab.list --workspace` (has `label`) for human names.
+- `agent.focus {"target":"wX:pY"}` — selects pane/tab/workspace inside the herdr TUI and flips `done`→`idle` ("seen"). **It does not raise the terminal app** — verified: no OS-level activation anywhere in herdr's focus path. The companion app must activate the terminal itself.
+- Status semantics: `done` = finished & unseen (backgrounded tab), `idle` = finished & seen; focusing converts done→idle. `blocked` = needs input.
+
+### Events (poll vs hooks vs stream → **stream, with poll reconciliation**)
+- `events.subscribe {"subscriptions":[...]}` → ack `subscription_started`, then NDJSON envelopes `{"event":"pane.agent_status_changed","data":{pane_id, workspace_id, agent_status, agent, title, display_agent, state_labels}}`. Server pushes every 100 ms internally; client just blocks on read.
+- **Verified: `pane.agent_status_changed` requires a `pane_id` per subscription** (no wildcard — probed `*` and `""`, both rejected). So: subscribe once per known pane, plus `pane.created` / `pane.closed` / `pane.exited` / `pane.agent_detected` / `pane.focused` (these work unfiltered) and rebuild the subscription connection when the roster changes.
+- Plugin event hooks (`herdr-plugin.toml` `[[events]]` + env-var payload, as used by focus-notify) would also work but require **installing a plugin = modifying herdr config**, which is out of bounds for this project. Socket stream needs zero herdr-side changes.
+- Fallback: snapshot re-poll (`agent.list`+`workspace.list`+`tab.list`, three cheap one-shot connections) on every event, on reconnect, and on a slow timer — the event stream provides latency, the snapshot provides truth.
+
+### focus-notify plugin (audited clone) — patterns stolen
+- Notify **only on `blocked` / `done`**; title `"{agent} needs attention"` / `"{agent} finished"`, body = pane title.
+- Click → `open -a <terminal>` then **`herdr agent focus <pane_id>`** — no AppleScript window scripting; herdr is trusted to select the right pane.
+- Suppression gate: skip the notification only when the target pane is already `focused:true` **and** the frontmost app is the terminal. Clear a pane's notification when that pane gets focused (`pane.focused` event).
+- Terminal app is user-configured there (`HERDR_FOCUS_NOTIFY_ACTIVATE_APP=kitty`). We improve on this: auto-detect by walking the herdr client process's parent chain — on this machine it resolves to **Ghostty** (verified: herdr client pid → zsh → login → `/Applications/Ghostty.app`). Overridable via `defaults`.
+
+## 4. Architecture (as built)
+
+```
+HerdrIsland.app (SwiftPM exe → bundled .app, LSUIElement, no daemons, no deps)
+├─ HerdrClient      one-shot NDJSON requests + long-lived events.subscribe stream
+│                    socket: $HERDR_SOCKET_PATH ?? ~/.config/herdr/herdr.sock
+├─ FleetStore       @Observable; snapshot (agent/workspace/tab join) + event diffing;
+│                    resubscribes when the pane roster changes; 10 s reconcile timer
+├─ Notifier         UNUserNotificationCenter, sound: nil (visual only, per Elie's setup);
+│                    identifier = pane_id; click → focus; cleared on pane.focused
+├─ TerminalActivator ps-walk auto-detect of the terminal hosting herdr (Ghostty),
+│                    NSWorkspace activate, then socket agent.focus
+└─ SwiftUI           MenuBarExtra label: working/blocked counts at a glance
+                     .window panel: fleet grouped by workspace, status glyphs,
+                     live topic, dark-mode aware (semantic colors + materials)
+```
+
+Decisions of record: fresh build (license + fit) · Swift/SwiftUI (visual quality per weight) · socket event stream + snapshot reconciliation (latency + truth, no plugin install) · menu-bar panel now, notch island as MIT-borrowable v2 · sounds off everywhere · herdr strictly read-only except `agent.focus`, which is the product's whole point and mutates only UI focus state.
