@@ -164,8 +164,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store.onAgentEvent = { [weak self] item in
                 self?.islandController?.model.enqueuePeek(item)
             }
+            store.onFleetUpdate = { [weak self] in
+                guard let self else { return }
+                self.islandController?.model.setWaitingCount(self.store.waitingCount)
+            }
+            islandController?.model.setWaitingCount(store.waitingCount)
         } else {
             store.onAgentEvent = nil
+            store.onFleetUpdate = nil
             islandController?.hide()
             islandController = nil
         }

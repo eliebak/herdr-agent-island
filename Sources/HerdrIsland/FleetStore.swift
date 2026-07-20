@@ -34,6 +34,9 @@ final class FleetStore {
     /// in-notch sneak-peek notifications.
     @ObservationIgnored var onAgentEvent: ((PeekItem) -> Void)?
 
+    /// Fired after every snapshot apply — pushes counts into the island.
+    @ObservationIgnored var onFleetUpdate: (() -> Void)?
+
     /// Mirrors SMAppService.mainApp login-item status (no daemons, no
     /// LaunchAgent plists). Defaulted ON at first bundled launch.
     private(set) var launchAtLogin = false
@@ -200,6 +203,7 @@ final class FleetStore {
         workspaceOrder = snapshot.workspaces.sorted { $0.number < $1.number }
 
         ensureStream(paneIds: Set(newAgents.map(\.paneId)))
+        onFleetUpdate?()
     }
 
     private func maybeNotify(agent: AgentInfo) {

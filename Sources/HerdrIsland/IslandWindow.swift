@@ -60,6 +60,7 @@ final class IslandWindowController {
     private var unlockObserver: NSObjectProtocol?
     private var spaceObserver: NSObjectProtocol?
     private var appActivationObserver: NSObjectProtocol?
+    private var fullscreenTimer: Timer?
     private var hasSeenMouseEvent = false
     private(set) var fullscreenHidden = false
 
@@ -130,6 +131,9 @@ final class IslandWindowController {
         if let o = screenChangeObserver { NotificationCenter.default.removeObserver(o) }
         if let o = lockObserver { DistributedNotificationCenter.default().removeObserver(o) }
         if let o = unlockObserver { DistributedNotificationCenter.default().removeObserver(o) }
+        if let o = spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+        if let o = appActivationObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+        fullscreenTimer?.invalidate()
         trackingTimer?.invalidate()
     }
 
@@ -141,6 +145,8 @@ final class IslandWindowController {
         if let o = unlockObserver { DistributedNotificationCenter.default().removeObserver(o); unlockObserver = nil }
         if let o = spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(o); spaceObserver = nil }
         if let o = appActivationObserver { NSWorkspace.shared.notificationCenter.removeObserver(o); appActivationObserver = nil }
+        fullscreenTimer?.invalidate()
+        fullscreenTimer = nil
         trackingTimer?.invalidate()
         trackingTimer = nil
     }
@@ -153,13 +159,28 @@ final class IslandWindowController {
             forName: NSWorkspace.activeSpaceDidChangeNotification,
             object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.evaluateFullscreen() }
+            Task { @MainActor in self?.evaluateFullscreenSoon() }
         }
         appActivationObserver = center.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil, queue: .main
         ) { [weak self] _ in
+            Task { @MainActor in self?.evaluateFullscreenSoon() }
+        }
+        // Reconciliation: space notifications can fire before the window
+        // list reflects the new space, and some transitions (fullscreen
+        // video toggled inside an app) emit no notification at all.
+        fullscreenTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.evaluateFullscreen() }
+        }
+    }
+
+    /// Evaluate now AND shortly after — the fullscreen transition animation
+    /// means the window list settles a beat after the notification.
+    private func evaluateFullscreenSoon() {
+        evaluateFullscreen()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.evaluateFullscreen()
         }
     }
 
@@ -178,16 +199,29 @@ final class IslandWindowController {
         }
     }
 
-    /// Fullscreen-space detection without private APIs, two signals ANDed:
-    /// the menu bar is gone from the target screen (visibleFrame reaches the
-    /// top) AND some other app has a layer-0 window whose bounds exactly
-    /// equal the screen frame. The second check kills the false positive
-    /// from the "auto-hide menu bar" preference; the first kills the false
-    /// positive from full-screen-sized standard windows on other screens.
+    /// Fullscreen-space detection without private APIs, per display.
+    ///
+    /// Measured on-device (fsdiag, 2026-07-20): NSScreen.visibleFrame NEVER
+    /// reflects the active space — the menu-bar reservation persists during
+    /// real fullscreen — so the old "menu bar gone" signal could never fire
+    /// and the island stayed visible in fullscreen. The reliable signal is
+    /// the fullscreen window itself: macOS places it at exactly
+    /// x = screen.minX, y = safeAreaInsets.top (below the notch; 0 on plain
+    /// displays), width = screen width, height = screen height − safeTop.
+    /// We match that shape with tight tolerances:
+    ///  · width within ±4 of the screen (kills border-overlay apps like
+    ///    JankyBorders, which run layer-0 near-screen-size windows a few px
+    ///    oversized, and zoomed windows, which are narrower);
+    ///  · top edge at safeTop ±3 or exactly 0 (kills zoomed windows, which
+    ///    start below the menu bar reservation instead).
+    /// Membership on the screen is by window center, so a fullscreen space
+    /// on one display never hides the island on another. Known limitation:
+    /// with "auto-hide menu bar" enabled, a zoomed window can fill the
+    /// exact frame and read as fullscreen (Elie doesn't auto-hide).
     static func isFullscreenSpaceActive(on screen: NSScreen?) -> Bool {
         guard let screen else { return false }
-        let menuBarGone = screen.visibleFrame.maxY >= screen.frame.maxY - 1
-        guard menuBarGone else { return false }
+        let frame = screen.frame
+        let safeTop = screen.safeAreaInsets.top
 
         guard let windows = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
@@ -195,11 +229,11 @@ final class IslandWindowController {
 
         // CG coordinates are top-left-origin relative to the primary screen.
         let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? 0
-        let target = CGRect(
-            x: screen.frame.minX,
-            y: primaryMaxY - screen.frame.maxY,
-            width: screen.frame.width,
-            height: screen.frame.height
+        let cgScreen = CGRect(
+            x: frame.minX,
+            y: primaryMaxY - frame.maxY,
+            width: frame.width,
+            height: frame.height
         )
         let myPid = pid_t(ProcessInfo.processInfo.processIdentifier)
         for info in windows {
@@ -208,10 +242,13 @@ final class IslandWindowController {
                   let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsDict)
             else { continue }
-            if abs(bounds.minX - target.minX) < 1,
-               abs(bounds.minY - target.minY) < 1,
-               abs(bounds.width - target.width) < 1,
-               abs(bounds.height - target.height) < 1 {
+            guard cgScreen.contains(CGPoint(x: bounds.midX, y: bounds.midY)) else { continue }
+            let widthExact = abs(bounds.width - frame.width) <= 4
+            let leftExact = abs(bounds.minX - cgScreen.minX) <= 2
+            let topAtSafeArea = abs(bounds.minY - (cgScreen.minY + safeTop)) <= 3
+            let topAtEdge = abs(bounds.minY - cgScreen.minY) <= 1
+            let tallEnough = bounds.height >= frame.height - safeTop - 4
+            if widthExact && leftExact && tallEnough && (topAtSafeArea || topAtEdge) {
                 return true
             }
         }

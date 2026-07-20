@@ -134,6 +134,16 @@ final class IslandModel {
     /// no notch UI at all: the window is ordered out and peeks are dropped.
     var fullscreenSuppressed = false
 
+    /// Waiting-on-you count (done-unseen + blocked), pushed from the store —
+    /// the compact state sizes itself to this content.
+    private(set) var waitingCount = 0
+
+    func setWaitingCount(_ count: Int) {
+        guard count != waitingCount else { return }
+        withAnimation(IslandFeel.openMorph) { waitingCount = count }
+        onGeometryChange?()
+    }
+
     // MARK: Peeks (boring.notch sneak-peek lifecycle)
 
     func enqueuePeek(_ item: PeekItem) {
@@ -232,11 +242,30 @@ final class IslandModel {
         notch.hasNotch ? notch.height : IslandFeel.compactHeight
     }
 
+    /// Width of the waiting indicator content (dot + count), or a minimal
+    /// calm sliver when nothing is waiting.
+    private var waitingContentWidth: CGFloat {
+        guard waitingCount > 0 else { return 5 }
+        return 6 + 6 + TextMeasure.width("\(waitingCount)", size: 11, weight: .semibold)
+    }
+
+    /// Compact hugs content. Non-notched displays get a small CENTERED pill
+    /// just wide enough for the indicator — there is no hardware to blend
+    /// with, so no filler, no fixed width. Notched displays keep the
+    /// notch-width filler (it masks hardware) but the wings hug content too.
     var compactSize: CGSize {
-        let body = notch.hasNotch
-            ? notch.width + IslandFeel.compactExtra + IslandFeel.wingWidth * 2
-            : IslandFeel.compactPillWidth
-        return CGSize(width: body + IslandShape.topCurl * 2, height: stripHeight)
+        if notch.hasNotch {
+            let leading = max(28, waitingContentWidth + 22)
+            let trailing: CGFloat = 26   // connection hint dot area
+            return CGSize(
+                width: leading + notch.width + IslandFeel.compactExtra + trailing + IslandShape.topCurl * 2,
+                height: stripHeight
+            )
+        }
+        return CGSize(
+            width: max(52, waitingContentWidth + 32) + IslandShape.topCurl * 2,
+            height: stripHeight
+        )
     }
 
     /// Content-sized peek. On notched screens the middle is the black
@@ -429,34 +458,45 @@ struct IslandView: View {
     // amber glow on the silhouette while anything is blocked.
 
     private var compactContent: some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 6) {
-                if store.waitingCount > 0 {
-                    Circle()
-                        .fill(IslandColor.sky)
-                        .frame(width: 6, height: 6)
-                    Text("\(store.waitingCount)")
-                        .font(IslandType.bodyNumber)
-                        .foregroundStyle(.white)
-                }
-            }
-            .frame(width: model.notch.hasNotch ? IslandFeel.wingWidth : nil, alignment: .leading)
-
+        Group {
             if model.notch.hasNotch {
-                Spacer(minLength: model.notch.width + IslandFeel.compactExtra)
+                // Content-hugging wings around the hardware filler.
+                HStack(spacing: 0) {
+                    waitingIndicator
+                        .padding(.leading, 11)
+                    Spacer(minLength: model.notch.width + IslandFeel.compactExtra)
+                    Circle()
+                        .fill(store.connected ? IslandColor.hint : IslandColor.alertRed)
+                        .frame(width: 5, height: 5)
+                        .padding(.trailing, 11)
+                }
+                .padding(.horizontal, IslandShape.topCurl)
             } else {
-                Spacer()
+                // Small centered pill, sized to content — no filler.
+                waitingIndicator
             }
-
-            Circle()
-                .fill(store.connected ? IslandColor.hint : IslandColor.alertRed)
-                .frame(width: 5, height: 5)
-                .frame(width: model.notch.hasNotch ? IslandFeel.wingWidth : nil, alignment: .trailing)
         }
-        .padding(.horizontal, 12 + IslandShape.topCurl)
         .frame(width: model.compactSize.width, height: model.compactSize.height)
         .contentShape(Rectangle())
         .onTapGesture(perform: expandNow)
+    }
+
+    @ViewBuilder
+    private var waitingIndicator: some View {
+        if store.waitingCount > 0 {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(IslandColor.sky)
+                    .frame(width: 6, height: 6)
+                Text("\(store.waitingCount)")
+                    .font(IslandType.bodyNumber)
+                    .foregroundStyle(.white)
+            }
+        } else {
+            Circle()
+                .fill(store.connected ? IslandColor.hint : IslandColor.alertRed)
+                .frame(width: 5, height: 5)
+        }
     }
 
     /// Click-to-expand from the compact wing: same panel as hover-expand,
