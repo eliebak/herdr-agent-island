@@ -455,6 +455,27 @@ struct IslandView: View {
         }
         .padding(.horizontal, 12 + IslandShape.topCurl)
         .frame(width: model.compactSize.width, height: model.compactSize.height)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: expandNow)
+    }
+
+    /// Click-to-expand from the compact wing: same panel as hover-expand,
+    /// but immediate — no arm delay.
+    private func expandNow() {
+        guard model.state != .expanded else { return }
+        hoverTask?.cancel()
+        if IslandFeel.haptics {
+            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        }
+        model.dismissPeek(clearQueue: true)
+        model.setState(.expanded, animation: IslandFeel.openMorph)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(IslandFeel.contentFadeInDelay * 1_000_000_000))
+            guard model.state == .expanded else { return }
+            withAnimation(IslandFeel.contentFadeIn) {
+                contentVisible = true
+            }
+        }
     }
 
     // MARK: - Peek (in-notch notification)
