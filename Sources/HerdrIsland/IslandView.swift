@@ -49,12 +49,15 @@ enum IslandFeel {
     static let compactPillWidth: CGFloat = 200    // non-notch fallback pill body
 
     // Peek (in-notch notification) geometry: status + agent on the left
-    // wing, workspace + topic on the right (boring.notch battery-alert
-    // layout: content — black notch filler — content).
+    // wing, TOPIC (the payload) + dim workspace on the right (boring.notch
+    // battery-alert layout: content — black notch filler — content). Wings
+    // size to CONTENT, asymmetric, with generous caps before ellipsizing.
     static let peekDuration: TimeInterval = 4.0
-    static let peekLeadingWing: CGFloat = 150
-    static let peekTrailingWing: CGFloat = 230
-    static let peekPillWidth: CGFloat = 460       // non-notch single-line pill
+    static let peekMinWing: CGFloat = 110
+    static let peekMaxLeadingFraction: CGFloat = 0.25   // of screen width
+    static let peekMaxTrailingFraction: CGFloat = 0.45  // of screen width
+    static let peekMaxPillFraction: CGFloat = 0.55      // non-notch single line
+    static let peekNotchClearance: CGFloat = 16         // readable content stays this far from the notch filler
     static let peekQueueLimit = 5
 
     // Expanded panel (Agent Island's anatomy).
@@ -81,6 +84,16 @@ final class IslandModel {
     private(set) var state: IslandState = .compact
     private(set) var notch: NotchInfo
     private(set) var currentPeek: PeekItem?
+
+    /// Width of the hosting screen, for peek-wing caps. Set by the window
+    /// controller on every reposition.
+    var screenWidth: CGFloat = 2000
+
+    /// Content-sized peek wing widths (notched layout) / pill width
+    /// (non-notch), recomputed for each peek item.
+    private(set) var peekLeading: CGFloat = IslandFeel.peekMinWing
+    private(set) var peekTrailing: CGFloat = IslandFeel.peekMinWing
+    private(set) var peekPillWidth: CGFloat = 460
 
     /// Written by the window controller's global mouse tracking; the view
     /// reacts to changes. This is the ONLY hover source — SwiftUI onHover
@@ -115,13 +128,25 @@ final class IslandModel {
         onGeometryChange?()
     }
 
+    /// True while a fullscreen space is frontmost on the island's screen —
+    /// no notch UI at all: the window is ordered out and peeks are dropped.
+    var fullscreenSuppressed = false
+
     // MARK: Peeks (boring.notch sneak-peek lifecycle)
 
     func enqueuePeek(_ item: PeekItem) {
-        guard state != .expanded else { return }   // panel already shows everything
+        guard !fullscreenSuppressed else {
+            IslandLog.log("peek dropped (fullscreen): \(item.agentLabel)")
+            return
+        }
+        guard state != .expanded else {             // panel already shows everything
+            IslandLog.log("peek skipped (expanded): \(item.agentLabel)")
+            return
+        }
         if state == .peeking {
             if peekQueue.count < IslandFeel.peekQueueLimit {
                 peekQueue.append(item)
+                IslandLog.log("peek queued (#\(peekQueue.count)): \(item.agentLabel)")
             }
             return
         }
@@ -129,9 +154,40 @@ final class IslandModel {
     }
 
     private func showPeek(_ item: PeekItem) {
+        computePeekWings(for: item)
         currentPeek = item
         setState(.peeking, animation: IslandFeel.peekMorph)
         schedulePeekHide()
+        let line = "island peek: agent=\(item.agentLabel) status=\(item.status.rawValue) topic=\(item.topic)"
+            + String(format: " leading=%.0f trailing=%.0f pill=%.0f offset=%.0f width=%.0f",
+                     peekLeading, peekTrailing, peekPillWidth, xOffset, peekSize.width)
+        NSLog("%@", line)
+        IslandLog.log(line)
+    }
+
+    /// Content-sized wings: measure the actual strings at their render
+    /// fonts, pad, and cap at generous fractions of the screen so a long
+    /// topic extends far right (asymmetric, boring.notch-style) before
+    /// ever ellipsizing.
+    private func computePeekWings(for item: PeekItem) {
+        let icon: CGFloat = 16
+        let nameW = TextMeasure.width(item.agentLabel, size: 13, weight: .semibold)
+        let topicW = TextMeasure.width(item.topic, size: 13, weight: .medium)
+        let wsW = TextMeasure.width(item.workspaceLabel, size: 10, weight: .medium)
+        let statusW = TextMeasure.width(item.status == .blocked ? "needs input" : "finished",
+                                        size: 10, weight: .semibold)
+        peekLeading = min(
+            max(IslandFeel.peekMinWing, 14 + icon + 7 + nameW + 12),
+            screenWidth * IslandFeel.peekMaxLeadingFraction
+        )
+        peekTrailing = min(
+            max(IslandFeel.peekMinWing, topicW + 8 + wsW + 16),
+            screenWidth * IslandFeel.peekMaxTrailingFraction
+        )
+        peekPillWidth = min(
+            14 + icon + 7 + nameW + 8 + statusW + 10 + topicW + 8 + wsW + 14,
+            screenWidth * IslandFeel.peekMaxPillFraction
+        )
     }
 
     private func schedulePeekHide() {
@@ -147,7 +203,9 @@ final class IslandModel {
         guard state == .peeking else { return }
         if !peekQueue.isEmpty {
             let next = peekQueue.removeFirst()
+            computePeekWings(for: next)
             withAnimation(IslandFeel.peekMorph) { currentPeek = next }
+            onGeometryChange?()
             schedulePeekHide()
         } else {
             dismissPeek()
@@ -179,11 +237,26 @@ final class IslandModel {
         return CGSize(width: body + IslandShape.topCurl * 2, height: stripHeight)
     }
 
+    /// Content-sized peek. On notched screens the middle is the black
+    /// notch-width filler plus clearance on both sides so nothing readable
+    /// sits near the hardware.
     var peekSize: CGSize {
         let body = notch.hasNotch
-            ? notch.width + IslandFeel.peekLeadingWing + IslandFeel.peekTrailingWing
-            : IslandFeel.peekPillWidth
+            ? peekLeading + peekNotchZone + peekTrailing
+            : peekPillWidth
         return CGSize(width: body + IslandShape.topCurl * 2, height: stripHeight)
+    }
+
+    /// The dead zone over the physical notch: hardware width + clearance.
+    var peekNotchZone: CGFloat {
+        notch.width + IslandFeel.peekNotchClearance * 2
+    }
+
+    /// Horizontal shift keeping the notch filler aligned with the physical
+    /// notch when the wings are asymmetric (right wing extends further).
+    var xOffset: CGFloat {
+        guard state == .peeking, notch.hasNotch else { return 0 }
+        return (peekTrailing - peekLeading) / 2
     }
 
     /// Agent Island's PanelHeader vertical math, on the effective strip.
@@ -286,6 +359,9 @@ struct IslandView: View {
                 .opacity(!expanded && store.blockedCount > 0 ? 1 : 0)
                 .allowsHitTesting(false)
         }
+        // Asymmetric peek wings: shift the whole composite (shape + halos)
+        // so the black filler stays aligned over the physical notch.
+        .offset(x: model.xOffset)
         .onChange(of: model.pointerInside) { _, inside in
             handleHover(inside)
         }
@@ -390,6 +466,10 @@ struct IslandView: View {
     // content. Tells Elie WHICH agent: name on the left wing, workspace +
     // live topic on the right. Tap → focus that pane.
 
+    /// Wings sized to content by the model; the TOPIC is the payload (full
+    /// white, first), workspace is small and dim. On notched screens the
+    /// middle spacer covers the hardware plus clearance so nothing readable
+    /// sits near the filler.
     private func peekContent(_ peek: PeekItem) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: 7) {
@@ -400,38 +480,32 @@ struct IslandView: View {
                     .font(IslandType.providerTitle)
                     .foregroundStyle(.white)
                     .lineLimit(1)
+                if !model.notch.hasNotch {
+                    Text(peek.status == .blocked ? "needs input" : "finished")
+                        .font(IslandType.micro)
+                        .foregroundStyle(peek.status.islandColor)
+                        .padding(.leading, 2)
+                        .layoutPriority(1)
+                }
             }
-            .frame(
-                width: model.notch.hasNotch ? IslandFeel.peekLeadingWing - 12 : nil,
-                alignment: .leading
-            )
+            .padding(.leading, 14)
 
-            if model.notch.hasNotch {
-                Spacer(minLength: model.notch.width)
-            } else {
-                Text(peek.status == .blocked ? "needs input" : "finished")
-                    .font(IslandType.micro)
-                    .foregroundStyle(peek.status.islandColor)
-                    .padding(.horizontal, 8)
-            }
+            Spacer(minLength: model.notch.hasNotch ? model.peekNotchZone : 10)
 
-            HStack(spacing: 6) {
-                Text(peek.workspaceLabel)
-                    .font(IslandType.label)
-                    .foregroundStyle(IslandColor.secondary)
-                    .lineLimit(1)
-                    .layoutPriority(1)
+            HStack(spacing: 8) {
                 Text(peek.topic)
                     .font(IslandType.rowTitle)
-                    .foregroundStyle(IslandColor.label)
+                    .foregroundStyle(.white)
                     .lineLimit(1)
+                Text(peek.workspaceLabel)
+                    .font(IslandType.caption)
+                    .foregroundStyle(IslandColor.tertiary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
             }
-            .frame(
-                width: model.notch.hasNotch ? IslandFeel.peekTrailingWing - 12 : nil,
-                alignment: model.notch.hasNotch ? .trailing : .leading
-            )
+            .padding(.trailing, 16)
         }
-        .padding(.horizontal, 12 + IslandShape.topCurl)
+        .padding(.horizontal, IslandShape.topCurl)
         .frame(width: model.peekSize.width, height: model.peekSize.height)
         .contentShape(Rectangle())
         .onTapGesture {

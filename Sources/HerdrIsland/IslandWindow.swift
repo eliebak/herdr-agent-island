@@ -34,7 +34,7 @@ final class IslandHostingView: NSHostingView<IslandRootView> {
         let b = bounds
         let size = model.size
         let rect = NSRect(
-            x: b.midX - size.width / 2,
+            x: b.midX - size.width / 2 + model.xOffset,
             y: b.maxY - size.height,
             width: size.width,
             height: size.height
@@ -58,18 +58,26 @@ final class IslandWindowController {
     private var screenChangeObserver: NSObjectProtocol?
     private var lockObserver: NSObjectProtocol?
     private var unlockObserver: NSObjectProtocol?
+    private var spaceObserver: NSObjectProtocol?
+    private var appActivationObserver: NSObjectProtocol?
     private var hasSeenMouseEvent = false
+    private(set) var fullscreenHidden = false
 
-    /// Transparent and click-through outside the island shape, so the
-    /// headroom for the expanded state costs nothing.
-    static let windowSize = CGSize(width: 900, height: 600)
+    /// Full screen width (NotchDrop's pattern) so content-sized peek wings
+    /// can extend far right; transparent and click-through outside the
+    /// island shape, so the headroom costs nothing.
+    static func windowSize(for screen: NSScreen?) -> CGSize {
+        CGSize(width: screen?.frame.width ?? 1200, height: 600)
+    }
 
     init(store: FleetStore) {
-        let notch = NotchInfo.detect(from: Self.targetScreen())
+        let screen = Self.targetScreen()
+        let notch = NotchInfo.detect(from: screen)
         self.model = IslandModel(notch: notch)
+        self.model.screenWidth = screen?.frame.width ?? 2000
 
         window = BorderlessFloatingWindow(
-            contentRect: NSRect(origin: .zero, size: Self.windowSize),
+            contentRect: NSRect(origin: .zero, size: Self.windowSize(for: screen)),
             styleMask: [.borderless, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -101,10 +109,14 @@ final class IslandWindowController {
 
     func show() {
         repositionForCurrentScreen()
-        window.orderFrontRegardless()
+        evaluateFullscreen()
+        if !fullscreenHidden {
+            window.orderFrontRegardless()
+        }
         installMouseTracking()
         observeScreenChanges()
         observeSessionState()
+        observeSpaceChanges()
     }
 
     func hide() {
@@ -127,8 +139,83 @@ final class IslandWindowController {
         if let o = screenChangeObserver { NotificationCenter.default.removeObserver(o); screenChangeObserver = nil }
         if let o = lockObserver { DistributedNotificationCenter.default().removeObserver(o); lockObserver = nil }
         if let o = unlockObserver { DistributedNotificationCenter.default().removeObserver(o); unlockObserver = nil }
+        if let o = spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(o); spaceObserver = nil }
+        if let o = appActivationObserver { NSWorkspace.shared.notificationCenter.removeObserver(o); appActivationObserver = nil }
         trackingTimer?.invalidate()
         trackingTimer = nil
+    }
+
+    // MARK: - Fullscreen spaces: no notch UI at all
+
+    private func observeSpaceChanges() {
+        let center = NSWorkspace.shared.notificationCenter
+        spaceObserver = center.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.evaluateFullscreen() }
+        }
+        appActivationObserver = center.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.evaluateFullscreen() }
+        }
+    }
+
+    private func evaluateFullscreen() {
+        let fullscreen = Self.isFullscreenSpaceActive(on: Self.targetScreen())
+        guard fullscreen != fullscreenHidden else { return }
+        fullscreenHidden = fullscreen
+        model.fullscreenSuppressed = fullscreen
+        IslandLog.log("fullscreen space: \(fullscreen ? "entered — island hidden" : "left — island shown")")
+        if fullscreen {
+            model.dismissPeek(clearQueue: true)
+            window.orderOut(nil)
+        } else {
+            window.orderFrontRegardless()
+            updateMouseEventsBasedOnCursor()
+        }
+    }
+
+    /// Fullscreen-space detection without private APIs, two signals ANDed:
+    /// the menu bar is gone from the target screen (visibleFrame reaches the
+    /// top) AND some other app has a layer-0 window whose bounds exactly
+    /// equal the screen frame. The second check kills the false positive
+    /// from the "auto-hide menu bar" preference; the first kills the false
+    /// positive from full-screen-sized standard windows on other screens.
+    static func isFullscreenSpaceActive(on screen: NSScreen?) -> Bool {
+        guard let screen else { return false }
+        let menuBarGone = screen.visibleFrame.maxY >= screen.frame.maxY - 1
+        guard menuBarGone else { return false }
+
+        guard let windows = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
+        ) as? [[String: Any]] else { return false }
+
+        // CG coordinates are top-left-origin relative to the primary screen.
+        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? 0
+        let target = CGRect(
+            x: screen.frame.minX,
+            y: primaryMaxY - screen.frame.maxY,
+            width: screen.frame.width,
+            height: screen.frame.height
+        )
+        let myPid = pid_t(ProcessInfo.processInfo.processIdentifier)
+        for info in windows {
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != myPid,
+                  let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
+                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict)
+            else { continue }
+            if abs(bounds.minX - target.minX) < 1,
+               abs(bounds.minY - target.minY) < 1,
+               abs(bounds.width - target.width) < 1,
+               abs(bounds.height - target.height) < 1 {
+                return true
+            }
+        }
+        return false
     }
 
     /// Prefer the built-in notched screen; otherwise the main display.
@@ -183,7 +270,7 @@ final class IslandWindowController {
 
         let size = model.size
         let rect = NSRect(
-            x: win.width / 2 - size.width / 2,
+            x: win.width / 2 - size.width / 2 + model.xOffset,
             y: win.height - size.height,
             width: size.width,
             height: size.height
@@ -241,8 +328,9 @@ final class IslandWindowController {
 
     private func repositionForCurrentScreen() {
         guard let screen = Self.targetScreen() else { return }
+        model.screenWidth = screen.frame.width
         model.updateNotch(NotchInfo.detect(from: screen))
-        let size = Self.windowSize
+        let size = Self.windowSize(for: screen)
         let frame = screen.frame
         window.setFrame(
             NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height, width: size.width, height: size.height),

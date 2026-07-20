@@ -113,6 +113,10 @@ final class FleetStore {
     private func apply(_ snapshot: Snapshot) {
         connected = true
         lastError = nil
+        if ProcessInfo.processInfo.environment["HERDR_ISLAND_DEBUG"] != nil {
+            let test = snapshot.agents.first { $0.paneId == "wP:p3" }
+            IslandLog.log("apply: \(snapshot.agents.count) agents, wP:p3=\(test?.agentStatus.rawValue ?? "absent") loaded=\(hasLoadedOnce)")
+        }
 
         let newAgents = snapshot.agents
         if hasLoadedOnce {
@@ -124,6 +128,7 @@ final class FleetStore {
                 let new = agent.agentStatus
                 guard old != new else { continue }
                 if new == .done || new == .blocked {
+                    IslandLog.log("transition: \(agent.paneId) \(old?.rawValue ?? "nil") -> \(new.rawValue) (\(agent.name ?? agent.agentLabel))")
                     maybeNotify(agent: agent)
                     onAgentEvent?(PeekItem(
                         paneId: agent.paneId,

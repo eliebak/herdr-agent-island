@@ -37,6 +37,7 @@ struct AgentInfo: Decodable, Identifiable, Hashable {
     var terminalId: String?
     var agent: String?
     var name: String?
+    var title: String?
     var terminalTitleStripped: String?
     var agentStatus: AgentStatus
     var focused: Bool
@@ -47,9 +48,11 @@ struct AgentInfo: Decodable, Identifiable, Hashable {
     /// True for panes herdr recognizes as running an agent.
     var isAgent: Bool { agent != nil || name != nil }
 
-    /// The live one-line topic shown in the list.
+    /// The live one-line topic shown in the list: the terminal title if the
+    /// agent sets one, else the agent-reported metadata title, else name/cwd.
     var topic: String {
         if let t = terminalTitleStripped, !t.isEmpty { return t }
+        if let t = title, !t.isEmpty { return t }
         if let n = name, !n.isEmpty { return n }
         if let c = cwd { return (c as NSString).lastPathComponent }
         return paneId

@@ -22,14 +22,27 @@ enum Main {
         let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main
         let notch = NotchInfo.detect(from: screen)
         let model = IslandModel(notch: notch)
-        let win = IslandWindowController.windowSize
+        let win = IslandWindowController.windowSize(for: screen)
         guard let frame = screen?.frame else {
             print("no screen"); exit(1)
         }
+        model.screenWidth = frame.width
         let winX = frame.midX - win.width / 2
         let winY = frame.maxY - win.height
         print("screen: \(Int(frame.width))x\(Int(frame.height))  notch: \(notch.hasNotch ? "yes" : "no") \(Int(notch.width))x\(Int(notch.height))")
         print("window: \(Int(win.width))x\(Int(win.height)) at (\(Int(winX)), \(Int(winY)))")
+
+        // Content-sized peek with deliberately long strings — the wings
+        // must absorb them without hitting the caps on this screen.
+        let longTopic = "Review session capabilities and limitations across the whole fleet"
+        let item = PeekItem(
+            paneId: "probe",
+            agentLabel: "hyperparameter-sweeper",
+            workspaceLabel: "🏝 agent island",
+            topic: longTopic,
+            status: .done
+        )
+        model.enqueuePeek(item)
 
         var ok = true
         for (name, state) in [("compact", IslandModel.IslandState.compact),
@@ -39,7 +52,7 @@ enum Main {
             let s = model.size
             // The controller's hover rect, in window-local coordinates.
             let hover = NSRect(
-                x: win.width / 2 - s.width / 2,
+                x: win.width / 2 - s.width / 2 + model.xOffset,
                 y: win.height - s.height,
                 width: s.width,
                 height: s.height
@@ -49,13 +62,38 @@ enum Main {
             let island = hover.insetBy(dx: -IslandFeel.hoverInset, dy: -IslandFeel.hoverInset)
             let contained = island.minX >= 0 && island.maxX <= win.width
                 && island.minY >= 0 && island.maxY <= win.height
-            let centered = abs((hover.midX) - win.width / 2) < 0.5
+            let centered = abs(hover.midX - model.xOffset - win.width / 2) < 0.5
             let atTop = abs(hover.maxY - (win.height - IslandFeel.hoverInset)) < 0.5
             let screenRect = NSRect(x: winX + hover.minX, y: winY + hover.minY,
                                     width: hover.width, height: hover.height)
-            print("\(name): island \(Int(s.width))x\(Int(s.height))  hover(screen) x=[\(Int(screenRect.minX)),\(Int(screenRect.maxX))] y=[\(Int(screenRect.minY)),\(Int(screenRect.maxY))]  centered=\(centered) topAnchored=\(atTop) inWindow=\(contained)")
+            print("\(name): island \(Int(s.width))x\(Int(s.height)) offset=\(Int(model.xOffset))  hover(screen) x=[\(Int(screenRect.minX)),\(Int(screenRect.maxX))] y=[\(Int(screenRect.minY)),\(Int(screenRect.maxY))]  centered=\(centered) topAnchored=\(atTop) inWindow=\(contained)")
             ok = ok && centered && atTop && contained
         }
+
+        // Peek wing checks: content fits (no truncation below the caps) and,
+        // on notched screens, the black filler stays over the hardware.
+        model.setState(.peeking, animation: nil)
+        let topicW = TextMeasure.width(longTopic, size: 13, weight: .medium)
+        let wsW = TextMeasure.width(item.workspaceLabel, size: 10, weight: .medium)
+        let neededTrailing = topicW + 8 + wsW + 16
+        let trailingCap = frame.width * IslandFeel.peekMaxTrailingFraction
+        if notch.hasNotch {
+            let islandMinX = win.width / 2 - model.size.width / 2 + model.xOffset
+            let fillerCenter = islandMinX + IslandShape.topCurl + model.peekLeading + model.peekNotchZone / 2
+            let aligned = abs(fillerCenter - win.width / 2) < 0.5
+            let fits = model.peekTrailing >= min(neededTrailing, trailingCap)
+            print("peek wings: leading=\(Int(model.peekLeading)) trailing=\(Int(model.peekTrailing)) (needs \(Int(neededTrailing)), cap \(Int(trailingCap)))  fillerAligned=\(aligned) topicFits=\(fits)")
+            ok = ok && aligned && fits
+        } else {
+            let pillCap = frame.width * IslandFeel.peekMaxPillFraction
+            let fits = model.peekPillWidth < pillCap ||
+                       abs(model.peekPillWidth - pillCap) < 0.5
+            let untruncated = model.peekPillWidth < pillCap
+            print("peek pill: width=\(Int(model.peekPillWidth)) (topic needs \(Int(topicW)), cap \(Int(pillCap)))  fitsCap=\(fits) untruncated=\(untruncated)")
+            ok = ok && fits && untruncated
+        }
+
+        model.dismissPeek(clearQueue: true)
         model.setState(.compact, animation: nil)
         print(ok ? "GEOMETRY PASS" : "GEOMETRY FAIL")
         exit(ok ? 0 : 1)

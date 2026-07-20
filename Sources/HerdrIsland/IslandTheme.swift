@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 // Visual identity lifted from Agent Island
 // (github.com/tristan666666/agent-island, MIT, © 2026 Eric Park):
@@ -117,6 +118,43 @@ extension AgentStatus {
         case .idle: return IslandColor.tertiary
         case .unknown: return IslandColor.hint
         }
+    }
+}
+
+/// Append-only debug log at ~/Library/Logs/HerdrIsland.log — the unified
+/// log redacts dynamic NSLog content as <private>, so peek/hover events
+/// would be unobservable there.
+enum IslandLog {
+    private static let url = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/HerdrIsland.log")
+
+    static func log(_ message: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let line = "\(stamp) \(message)\n"
+        guard let data = line.data(using: .utf8) else { return }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url)
+        }
+    }
+}
+
+/// Text measurement for content-sized island states (peek wings). Uses the
+/// same SF Rounded faces the views render with.
+enum TextMeasure {
+    static func width(_ text: String, size: CGFloat, weight: NSFont.Weight) -> CGFloat {
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
+        let font: NSFont
+        if let desc = base.fontDescriptor.withDesign(.rounded),
+           let rounded = NSFont(descriptor: desc, size: size) {
+            font = rounded
+        } else {
+            font = base
+        }
+        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 }
 
