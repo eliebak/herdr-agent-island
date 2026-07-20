@@ -213,8 +213,8 @@ final class IslandWindowController {
                 self.window.alphaValue = 0
                 self.window.orderFrontRegardless()
                 NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.4
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    ctx.duration = 0.15
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                     self.window.animator().alphaValue = 1
                 }
             }
