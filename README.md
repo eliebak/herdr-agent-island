@@ -44,6 +44,7 @@ swift run                          # menu bar UI without the bundle (notificatio
 | Terminal to activate | `defaults write com.eliebakouch.herdr-island TerminalApp Ghostty` (app name or full `.app` path); delete to re-enable auto-detection |
 | Socket path | inherits `$HERDR_SOCKET_PATH` if launched from inside herdr; defaults to `~/.config/herdr/herdr.sock` |
 | Notch island | "Hide island" / "Show island" in the panel footer, or `defaults write com.eliebakouch.herdr-island ShowIsland -bool false` |
+| Launch at login | "Login" checkbox in the panel footer (SMAppService login item, registered by default on first launch; no LaunchAgents) |
 
 ## Uninstall
 
