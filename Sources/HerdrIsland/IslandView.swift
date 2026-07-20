@@ -591,6 +591,9 @@ struct IslandView: View {
                     .font(IslandType.providerTitle)
                     .foregroundStyle(.white)
                 IslandChipLabel(text: "\(store.fleet.count) AGENTS")
+                if store.waitingCount > 0 {
+                    clearPill
+                }
             }
             .padding(.leading, 16 + IslandShape.topCurl)
 
@@ -603,9 +606,6 @@ struct IslandView: View {
                             icon: "checkmark", color: IslandColor.sky, word: "done")
                 headerCount("count.blocked", count: store.blockedCount,
                             icon: "hand.raised.fill", color: IslandColor.alertAmber, word: "blocked")
-                if store.waitingCount > 0 {
-                    clearPill
-                }
             }
             .padding(.trailing, 16 + IslandShape.topCurl)
         }

@@ -134,10 +134,6 @@ struct PanelView: View {
                 .fill(store.connected ? Color.green : Color.red)
                 .frame(width: 5, height: 5)
                 .opacity(0.8)
-            Spacer()
-            CountChip(count: store.workingCount, color: .green, systemImage: "play.fill")
-            CountChip(count: store.doneCount, color: .cyan, systemImage: "checkmark")
-            CountChip(count: store.blockedCount, color: .orange, systemImage: "hand.raised.fill")
             if store.waitingCount > 0 {
                 Button {
                     store.clearNotifications()
@@ -156,6 +152,10 @@ struct PanelView: View {
                 .buttonStyle(.plain)
                 .help("Dismiss all notifications and mark finished agents seen in herdr")
             }
+            Spacer()
+            CountChip(count: store.workingCount, color: .green, systemImage: "play.fill")
+            CountChip(count: store.doneCount, color: .cyan, systemImage: "checkmark")
+            CountChip(count: store.blockedCount, color: .orange, systemImage: "hand.raised.fill")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
