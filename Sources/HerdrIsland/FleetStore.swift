@@ -88,6 +88,9 @@ final class FleetStore {
     var blockedCount: Int { fleet.filter { $0.agentStatus == .blocked }.count }
     var doneCount: Int { fleet.filter { $0.agentStatus == .done }.count }
 
+    /// Agents waiting on Elie: finished-unseen plus blocked.
+    var waitingCount: Int { doneCount + blockedCount }
+
     func agents(in workspace: WorkspaceInfo) -> [AgentInfo] {
         fleet
             .filter { $0.workspaceId == workspace.workspaceId }

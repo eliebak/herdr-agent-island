@@ -421,20 +421,26 @@ struct IslandView: View {
 
     // MARK: - Compact
     //
-    // boring.notch dimensions. Left wing: working signal. Right wing:
-    // blocked only — the ✓ done count is deliberately absent (peeks carry
-    // that news; the count was noise).
+    // boring.notch dimensions, zero motion by design (ambient, not busy).
+    // Left wing: how many agents are WAITING on Elie (done-unseen +
+    // blocked) — fixed blue dot + count, empty when none. Blocked is
+    // folded into that number, so the right wing stays minimal: just the
+    // connection hint (red when herdr is unreachable), plus the static
+    // amber glow on the silhouette while anything is blocked.
 
     private var compactContent: some View {
         HStack(spacing: 0) {
             HStack(spacing: 6) {
-                StatusDot(status: store.workingCount > 0 ? .working : .idle, size: 6)
-                Text("\(store.workingCount)")
-                    .font(IslandType.bodyNumber)
-                    .foregroundStyle(store.workingCount > 0 ? .white : IslandColor.tertiary)
-                    .matchedGeometryEffect(id: "count.working", in: morph)
+                if store.waitingCount > 0 {
+                    Circle()
+                        .fill(IslandColor.sky)
+                        .frame(width: 6, height: 6)
+                    Text("\(store.waitingCount)")
+                        .font(IslandType.bodyNumber)
+                        .foregroundStyle(.white)
+                }
             }
-            .frame(width: model.notch.hasNotch ? IslandFeel.wingWidth : nil)
+            .frame(width: model.notch.hasNotch ? IslandFeel.wingWidth : nil, alignment: .leading)
 
             if model.notch.hasNotch {
                 Spacer(minLength: model.notch.width + IslandFeel.compactExtra)
@@ -442,21 +448,10 @@ struct IslandView: View {
                 Spacer()
             }
 
-            HStack(spacing: 3) {
-                if store.blockedCount > 0 {
-                    Image(systemName: "hand.raised.fill")
-                        .font(.system(size: 8, weight: .bold))
-                    Text("\(store.blockedCount)")
-                        .font(IslandType.bodyNumber)
-                        .matchedGeometryEffect(id: "count.blocked", in: morph)
-                } else {
-                    Circle()
-                        .fill(store.connected ? IslandColor.hint : IslandColor.alertRed)
-                        .frame(width: 5, height: 5)
-                }
-            }
-            .foregroundStyle(IslandColor.alertAmber)
-            .frame(width: model.notch.hasNotch ? IslandFeel.wingWidth : nil)
+            Circle()
+                .fill(store.connected ? IslandColor.hint : IslandColor.alertRed)
+                .frame(width: 5, height: 5)
+                .frame(width: model.notch.hasNotch ? IslandFeel.wingWidth : nil, alignment: .trailing)
         }
         .padding(.horizontal, 12 + IslandShape.topCurl)
         .frame(width: model.compactSize.width, height: model.compactSize.height)
