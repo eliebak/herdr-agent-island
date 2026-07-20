@@ -210,6 +210,15 @@ struct PanelView: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
             Spacer()
+            Toggle("Login", isOn: Binding(
+                get: { store.launchAtLogin },
+                set: { store.setLaunchAtLogin($0) }
+            ))
+            .toggleStyle(.checkbox)
+            .controlSize(.mini)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .help("Start Herdr Island at login")
             Button(store.islandVisible ? "Hide island" : "Show island") {
                 store.islandVisible.toggle()
             }

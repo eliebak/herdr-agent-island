@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import ServiceManagement
 
 /// Single source of truth for the UI. Herdr is the source of truth for it:
 /// a long-lived event subscription provides latency, and every event (plus a
@@ -32,6 +33,44 @@ final class FleetStore {
     /// Fired on every done/blocked transition — feeds the island's
     /// in-notch sneak-peek notifications.
     @ObservationIgnored var onAgentEvent: ((PeekItem) -> Void)?
+
+    /// Mirrors SMAppService.mainApp login-item status (no daemons, no
+    /// LaunchAgent plists). Defaulted ON at first bundled launch.
+    private(set) var launchAtLogin = false
+
+    /// Requires a real app bundle; no-op under `swift run`/probes.
+    private var loginItemAvailable: Bool { Bundle.main.bundleIdentifier != nil }
+
+    private func syncLaunchAtLogin() {
+        guard loginItemAvailable else { return }
+        let service = SMAppService.mainApp
+        if UserDefaults.standard.object(forKey: "DidDefaultLaunchAtLogin") == nil {
+            do {
+                try service.register()
+                IslandLog.log("launch-at-login: registered by default")
+            } catch {
+                IslandLog.log("launch-at-login: default registration failed: \(error)")
+            }
+            UserDefaults.standard.set(true, forKey: "DidDefaultLaunchAtLogin")
+        }
+        launchAtLogin = service.status == .enabled
+        IslandLog.log("launch-at-login: status=\(service.status.rawValue) enabled=\(launchAtLogin)")
+    }
+
+    func setLaunchAtLogin(_ on: Bool) {
+        guard loginItemAvailable else { return }
+        let service = SMAppService.mainApp
+        do {
+            if on {
+                try service.register()
+            } else {
+                try service.unregister()
+            }
+        } catch {
+            IslandLog.log("launch-at-login: \(on ? "register" : "unregister") failed: \(error)")
+        }
+        launchAtLogin = service.status == .enabled
+    }
 
     private var statusByPane: [String: AgentStatus] = [:]
     private var hasLoadedOnce = false
@@ -73,6 +112,7 @@ final class FleetStore {
     func start() {
         activator.detect()
         notifier.setup()
+        syncLaunchAtLogin()
         notifier.onActivate = { [weak self] paneId in self?.focus(paneId: paneId) }
         refresh()
         reconcileTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
