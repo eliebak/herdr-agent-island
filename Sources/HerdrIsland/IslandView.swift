@@ -603,12 +603,43 @@ struct IslandView: View {
                             icon: "checkmark", color: IslandColor.sky, word: "done")
                 headerCount("count.blocked", count: store.blockedCount,
                             icon: "hand.raised.fill", color: IslandColor.alertAmber, word: "blocked")
+                if store.waitingCount > 0 {
+                    clearPill
+                }
             }
             .padding(.trailing, 16 + IslandShape.topCurl)
         }
         .frame(height: IslandFeel.headerRowHeight)
         .padding(.top, 4)
         .padding(.bottom, min(14, max(0, model.stripHeight - IslandFeel.headerRowHeight - 4)))
+    }
+
+    /// Header-row Clear control: a small filled pill — visible but quiet,
+    /// Agent Island chip language at a comfortable hit target.
+    private var clearPill: some View {
+        Button {
+            store.clearNotifications()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark.circle")
+                    .font(.system(size: 9, weight: .bold))
+                Text("Clear")
+                    .font(IslandType.button)
+            }
+            .foregroundStyle(IslandColor.chipText)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(.white.opacity(0.12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(.white.opacity(0.15), lineWidth: 0.5)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .help("Dismiss all notifications and mark finished agents seen in herdr")
     }
 
     private func headerCount(_ id: String, count: Int, icon: String, color: Color, word: String) -> some View {
@@ -683,23 +714,6 @@ struct IslandView: View {
                     .font(IslandType.caption)
                     .foregroundStyle(IslandColor.secondary)
                 Spacer()
-                if store.waitingCount > 0 {
-                    Button {
-                        store.clearNotifications()
-                    } label: {
-                        Text("clear")
-                            .font(IslandType.caption)
-                            .foregroundStyle(IslandColor.label)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(.white.opacity(0.08))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.trailing, 6)
-                }
                 HStack(spacing: 5) {
                     Circle()
                         .fill(store.connected ? IslandColor.liveTeal : IslandColor.alertRed)

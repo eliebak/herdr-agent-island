@@ -102,6 +102,7 @@ enum IslandType {
     static let rowTitle      = Font.system(size: 13, weight: .medium, design: .rounded)
     static let label         = Font.system(size: 11, weight: .medium, design: .rounded)
     static let bodyNumber    = Font.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit()
+    static let button        = Font.system(size: 11, weight: .semibold, design: .rounded)
     static let micro         = Font.system(size: 10, weight: .semibold, design: .rounded)
     static let sectionLabel  = Font.system(size: 10.5, weight: .semibold, design: .rounded)
     static let caption       = Font.system(size: 10, weight: .medium, design: .rounded)

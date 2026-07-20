@@ -138,6 +138,24 @@ struct PanelView: View {
             CountChip(count: store.workingCount, color: .green, systemImage: "play.fill")
             CountChip(count: store.doneCount, color: .cyan, systemImage: "checkmark")
             CountChip(count: store.blockedCount, color: .orange, systemImage: "hand.raised.fill")
+            if store.waitingCount > 0 {
+                Button {
+                    store.clearNotifications()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: 8, weight: .bold))
+                        Text("Clear")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.quaternary.opacity(0.7), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss all notifications and mark finished agents seen in herdr")
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -210,13 +228,6 @@ struct PanelView: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
             Spacer()
-            if store.waitingCount > 0 {
-                Button("Clear") { store.clearNotifications() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .help("Dismiss all notifications and mark finished agents seen in herdr")
-            }
             Toggle("Login", isOn: Binding(
                 get: { store.launchAtLogin },
                 set: { store.setLaunchAtLogin($0) }
