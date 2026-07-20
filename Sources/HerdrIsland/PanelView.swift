@@ -210,6 +210,13 @@ struct PanelView: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
             Spacer()
+            if store.waitingCount > 0 {
+                Button("Clear") { store.clearNotifications() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .help("Dismiss all notifications and mark finished agents seen in herdr")
+            }
             Toggle("Login", isOn: Binding(
                 get: { store.launchAtLogin },
                 set: { store.setLaunchAtLogin($0) }

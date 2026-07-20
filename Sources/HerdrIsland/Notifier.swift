@@ -40,6 +40,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.removePendingNotificationRequests(withIdentifiers: ids)
     }
 
+    func clearAll() {
+        guard enabled else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removeAllDeliveredNotifications()
+        center.removeAllPendingNotificationRequests()
+    }
+
     private static func identifier(for paneId: String) -> String { "herdr-\(paneId)" }
 
     // MARK: - UNUserNotificationCenterDelegate

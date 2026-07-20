@@ -11,6 +11,10 @@ enum Main {
             MainActor.assumeIsolated { runGeometryProbe() }
             return
         }
+        if CommandLine.arguments.contains("--probe-clear") {
+            runClearProbe()
+            return
+        }
         HerdrIslandApp.main()
     }
 
@@ -104,6 +108,27 @@ enum Main {
         exit(ok ? 0 : 1)
     }
 
+    /// Headless run of the exact clear mechanism the Clear button uses:
+    /// acknowledge done agents (focus-cycle + restore), print before/after.
+    private static func runClearProbe() {
+        do {
+            let before = try HerdrClient.fetchSnapshot()
+            let doneBefore = before.agents.filter { $0.isAgent && $0.agentStatus == .done }.count
+            print("before: done=\(doneBefore) focused=\(before.focusedPaneId ?? "none")")
+            let tabs = try HerdrClient.acknowledgeDoneAgents()
+            let after = try HerdrClient.fetchSnapshot()
+            let doneAfter = after.agents.filter { $0.isAgent && $0.agentStatus == .done }.count
+            print("acknowledged \(tabs) tabs")
+            print("after: done=\(doneAfter) focused=\(after.focusedPaneId ?? "none")")
+            let focusRestored = before.focusedPaneId == after.focusedPaneId
+            print(doneAfter == 0 && focusRestored ? "CLEAR PASS" : "CLEAR FAIL (focusRestored=\(focusRestored))")
+            exit(doneAfter == 0 && focusRestored ? 0 : 1)
+        } catch {
+            print("clear probe failed: \(error)")
+            exit(1)
+        }
+    }
+
     /// Headless check of the data layer: fetch a snapshot and print the fleet.
     private static func runProbe() {
         do {
@@ -150,6 +175,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         store.start()
         store.onIslandToggle = { [weak self] visible in self?.setIslandVisible(visible) }
+        store.onClearPeeks = { [weak self] in
+            self?.islandController?.model.dismissPeek(clearQueue: true)
+        }
         if store.islandVisible {
             setIslandVisible(true)
         }

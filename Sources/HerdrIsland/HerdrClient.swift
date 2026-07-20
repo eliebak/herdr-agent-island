@@ -113,6 +113,33 @@ enum HerdrClient {
     static func focusAgent(target: String) throws {
         _ = try requestRaw(method: "agent.focus", params: ["target": target])
     }
+
+    static func focusPane(paneId: String) throws {
+        _ = try requestRaw(method: "pane.focus", params: ["pane_id": paneId])
+    }
+
+    /// Flips every done-unseen agent to seen WITHOUT stealing focus.
+    ///
+    /// herdr has no direct mark-seen API — `seen` flips only when a tab is
+    /// focused (`mark_active_tab_seen` / `switch_tab` in herdr's source) —
+    /// so this cycles herdr's INTERNAL focus through one pane per tab that
+    /// holds a done agent, then restores the originally focused pane.
+    /// herdr never raises the terminal app on focus, so nothing OS-visible
+    /// happens. Returns the number of tabs acknowledged.
+    static func acknowledgeDoneAgents() throws -> Int {
+        let snapshot = try fetchSnapshot()
+        let original = snapshot.focusedPaneId
+        var tabs = Set<String>()
+        for agent in snapshot.agents
+        where agent.isAgent && agent.agentStatus == .done && !tabs.contains(agent.tabId) {
+            tabs.insert(agent.tabId)
+            try focusPane(paneId: agent.paneId)
+        }
+        if !tabs.isEmpty, let original {
+            try focusPane(paneId: original)
+        }
+        return tabs.count
+    }
 }
 
 /// Long-lived `events.subscribe` connection. Emits raw event dictionaries on a

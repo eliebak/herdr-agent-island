@@ -683,6 +683,23 @@ struct IslandView: View {
                     .font(IslandType.caption)
                     .foregroundStyle(IslandColor.secondary)
                 Spacer()
+                if store.waitingCount > 0 {
+                    Button {
+                        store.clearNotifications()
+                    } label: {
+                        Text("clear")
+                            .font(IslandType.caption)
+                            .foregroundStyle(IslandColor.label)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(.white.opacity(0.08))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 6)
+                }
                 HStack(spacing: 5) {
                     Circle()
                         .fill(store.connected ? IslandColor.liveTeal : IslandColor.alertRed)

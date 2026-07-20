@@ -37,6 +37,29 @@ final class FleetStore {
     /// Fired after every snapshot apply — pushes counts into the island.
     @ObservationIgnored var onFleetUpdate: (() -> Void)?
 
+    /// Dismisses any visible/queued island peeks (wired by the app delegate).
+    @ObservationIgnored var onClearPeeks: (() -> Void)?
+
+    /// Clears notifications everywhere: island peeks, delivered macOS
+    /// notifications, and — in herdr itself — flips done-unseen agents to
+    /// seen (focus-cycle + restore; herdr's own indicators clear too).
+    /// Blocked agents are left alone: they still genuinely need input.
+    func clearNotifications() {
+        onClearPeeks?()
+        notifier.clearAll()
+        Task.detached(priority: .userInitiated) {
+            do {
+                let tabs = try HerdrClient.acknowledgeDoneAgents()
+                await MainActor.run {
+                    IslandLog.log("clear: acknowledged done agents across \(tabs) tabs")
+                    self.scheduleRefresh()
+                }
+            } catch {
+                await MainActor.run { IslandLog.log("clear failed: \(error)") }
+            }
+        }
+    }
+
     /// Mirrors SMAppService.mainApp login-item status (no daemons, no
     /// LaunchAgent plists). Defaulted ON at first bundled launch.
     private(set) var launchAtLogin = false
