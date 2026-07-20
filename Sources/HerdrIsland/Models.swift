@@ -102,12 +102,6 @@ struct Envelope<T: Decodable>: Decodable {
     var error: APIErrorPayload?
 }
 
-/// One entry in the compact island's rotating working-agents ticker.
-struct TickerItem: Equatable {
-    let paneId: String
-    let text: String
-}
-
 /// One in-notch notification: an agent finished or blocked. Displayed as a
 /// Dynamic-Island-style side-wing peek (boring.notch sneak-peek pattern).
 struct PeekItem: Equatable, Identifiable {

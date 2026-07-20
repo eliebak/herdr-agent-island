@@ -34,22 +34,6 @@ final class FleetStore {
     /// in-notch sneak-peek notifications.
     @ObservationIgnored var onAgentEvent: ((PeekItem) -> Void)?
 
-    /// Fired after every snapshot apply — feeds the island's working ticker.
-    @ObservationIgnored var onFleetUpdate: (() -> Void)?
-
-    /// Currently-working agents for the compact ticker, in fleet order.
-    var workingTicker: [TickerItem] {
-        fleet
-            .filter { $0.agentStatus == .working }
-            .sorted { a, b in
-                let wa = workspacesById[a.workspaceId]?.number ?? .max
-                let wb = workspacesById[b.workspaceId]?.number ?? .max
-                if wa != wb { return wa < wb }
-                return a.paneId < b.paneId
-            }
-            .map { TickerItem(paneId: $0.paneId, text: $0.topic) }
-    }
-
     /// Mirrors SMAppService.mainApp login-item status (no daemons, no
     /// LaunchAgent plists). Defaulted ON at first bundled launch.
     private(set) var launchAtLogin = false
@@ -213,7 +197,6 @@ final class FleetStore {
         workspaceOrder = snapshot.workspaces.sorted { $0.number < $1.number }
 
         ensureStream(paneIds: Set(newAgents.map(\.paneId)))
-        onFleetUpdate?()
     }
 
     private func maybeNotify(agent: AgentInfo) {

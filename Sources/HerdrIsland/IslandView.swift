@@ -62,13 +62,6 @@ enum IslandFeel {
     static let peekNotchClearance: CGFloat = 16         // readable content stays this far from the notch filler
     static let peekQueueLimit = 5
 
-    // Working-agents ticker (compact left wing): cycles one agent at a
-    // time — ambient awareness, not a marquee. Width is content-sized up
-    // to the cap and animates with the canonical spring; swaps crossfade.
-    static let tickerInterval: TimeInterval = 4.0
-    static let tickerMaxWidth: CGFloat = 280
-    static let tickerSwap = Animation.easeOut(duration: 0.25)
-
     // Expanded panel (Agent Island's anatomy).
     static let expandedWidth: CGFloat = 800
     static let expandedContentHeight: CGFloat = 360
@@ -117,11 +110,6 @@ final class IslandModel {
 
     private var peekQueue: [PeekItem] = []
     private var peekTask: Task<Void, Never>?
-
-    /// Rotating working-agents ticker shown in the compact left wing.
-    private(set) var tickerItems: [TickerItem] = []
-    private(set) var tickerIndex = 0
-    private var tickerTask: Task<Void, Never>?
 
     init(notch: NotchInfo) {
         self.notch = notch
@@ -237,55 +225,6 @@ final class IslandModel {
         currentPeek = nil
     }
 
-    // MARK: Working-agents ticker
-
-    var currentTickerItem: TickerItem? {
-        tickerItems.isEmpty ? nil : tickerItems[min(tickerIndex, tickerItems.count - 1)]
-    }
-
-    /// Left-wing width: sized to the shown item's text, capped, spring-
-    /// animated via the views reading `size`.
-    var tickerWingWidth: CGFloat {
-        guard let item = currentTickerItem else { return IslandFeel.wingWidth }
-        let content = 6 + 6 + TextMeasure.width(item.text, size: 11, weight: .medium) + 10
-        return min(max(IslandFeel.wingWidth, content), IslandFeel.tickerMaxWidth)
-    }
-
-    func setWorkingAgents(_ items: [TickerItem]) {
-        guard items != tickerItems else { return }
-        let shownPane = currentTickerItem?.paneId
-        withAnimation(IslandFeel.openMorph) {
-            tickerItems = items
-            // Keep showing the same agent across roster updates when possible.
-            if let pane = shownPane, let idx = items.firstIndex(where: { $0.paneId == pane }) {
-                tickerIndex = idx
-            } else {
-                tickerIndex = 0
-            }
-        }
-        onGeometryChange?()
-        manageTickerRotation()
-    }
-
-    private func manageTickerRotation() {
-        tickerTask?.cancel()
-        tickerTask = nil
-        guard tickerItems.count > 1 else { return }
-        tickerTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(IslandFeel.tickerInterval * 1_000_000_000))
-                guard let self, !Task.isCancelled, self.tickerItems.count > 1 else { return }
-                withAnimation(IslandFeel.openMorph) {
-                    self.tickerIndex = (self.tickerIndex + 1) % self.tickerItems.count
-                }
-                self.onGeometryChange?()
-                if ProcessInfo.processInfo.environment["HERDR_ISLAND_DEBUG"] != nil {
-                    IslandLog.log("ticker rotate -> #\(self.tickerIndex) \(self.currentTickerItem?.text ?? "") width=\(Int(self.tickerWingWidth))")
-                }
-            }
-        }
-    }
-
     // MARK: Geometry
 
     /// Effective top-strip height: real notch, or boring.notch's 32pt.
@@ -295,8 +234,8 @@ final class IslandModel {
 
     var compactSize: CGSize {
         let body = notch.hasNotch
-            ? tickerWingWidth + notch.width + IslandFeel.compactExtra + IslandFeel.wingWidth
-            : max(IslandFeel.compactPillWidth, tickerWingWidth + 96)
+            ? notch.width + IslandFeel.compactExtra + IslandFeel.wingWidth * 2
+            : IslandFeel.compactPillWidth
         return CGSize(width: body + IslandShape.topCurl * 2, height: stripHeight)
     }
 
@@ -482,18 +421,20 @@ struct IslandView: View {
 
     // MARK: - Compact
     //
-    // boring.notch dimensions. Left wing: rotating ticker of the working
-    // agents' live topics (ambient — periodic swap, never a marquee); calm
-    // when nothing is working. Right wing: blocked only — the ✓ done count
-    // is deliberately absent (peeks carry that news; the count was noise).
+    // boring.notch dimensions. Left wing: working signal. Right wing:
+    // blocked only — the ✓ done count is deliberately absent (peeks carry
+    // that news; the count was noise).
 
     private var compactContent: some View {
         HStack(spacing: 0) {
-            ticker
-                .frame(
-                    width: model.notch.hasNotch ? model.tickerWingWidth : nil,
-                    alignment: .leading
-                )
+            HStack(spacing: 6) {
+                StatusDot(status: store.workingCount > 0 ? .working : .idle, size: 6)
+                Text("\(store.workingCount)")
+                    .font(IslandType.bodyNumber)
+                    .foregroundStyle(store.workingCount > 0 ? .white : IslandColor.tertiary)
+                    .matchedGeometryEffect(id: "count.working", in: morph)
+            }
+            .frame(width: model.notch.hasNotch ? IslandFeel.wingWidth : nil)
 
             if model.notch.hasNotch {
                 Spacer(minLength: model.notch.width + IslandFeel.compactExtra)
@@ -519,36 +460,6 @@ struct IslandView: View {
         }
         .padding(.horizontal, 12 + IslandShape.topCurl)
         .frame(width: model.compactSize.width, height: model.compactSize.height)
-    }
-
-    /// One working agent at a time: dot + live topic, crossfading between
-    /// agents every `tickerInterval`. Tap focuses the agent shown.
-    private var ticker: some View {
-        Group {
-            if let item = model.currentTickerItem {
-                HStack(spacing: 6) {
-                    StatusDot(status: .working, size: 6)
-                    Text(item.text)
-                        .font(IslandType.label)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                }
-                .id(item.paneId)
-                .transition(.asymmetric(
-                    insertion: .opacity.combined(with: .offset(y: 5)),
-                    removal: .opacity.combined(with: .offset(y: -5))
-                ))
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    model.onFocusRequest?(item.paneId)
-                }
-            } else {
-                // Calm: nothing working, just a faint resting dot.
-                Circle()
-                    .fill(IslandColor.hint)
-                    .frame(width: 5, height: 5)
-            }
-        }
     }
 
     // MARK: - Peek (in-notch notification)
