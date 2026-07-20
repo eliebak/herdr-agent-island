@@ -76,14 +76,19 @@ enum Main {
         let topicW = TextMeasure.width(longTopic, size: 13, weight: .medium)
         let wsW = TextMeasure.width(item.workspaceLabel, size: 10, weight: .medium)
         let neededTrailing = topicW + 8 + wsW + 16
-        let trailingCap = frame.width * IslandFeel.peekMaxTrailingFraction
+        let trailingCap = IslandFeel.peekMaxTrailingFromNotch - IslandFeel.peekNotchClearance
         if notch.hasNotch {
             let islandMinX = win.width / 2 - model.size.width / 2 + model.xOffset
             let fillerCenter = islandMinX + IslandShape.topCurl + model.peekLeading + model.peekNotchZone / 2
             let aligned = abs(fillerCenter - win.width / 2) < 0.5
-            let fits = model.peekTrailing >= min(neededTrailing, trailingCap)
-            print("peek wings: leading=\(Int(model.peekLeading)) trailing=\(Int(model.peekTrailing)) (needs \(Int(neededTrailing)), cap \(Int(trailingCap)))  fillerAligned=\(aligned) topicFits=\(fits)")
-            ok = ok && aligned && fits
+            // Content-exact below the cap; hard-capped at 450px past the
+            // notch's right edge (clearance + wing).
+            let expected = min(neededTrailing, trailingCap)
+            let sizedRight = abs(model.peekTrailing - max(expected, IslandFeel.peekMinWing)) < 0.5
+            let underEdgeCap = model.peekTrailing + IslandFeel.peekNotchClearance
+                <= IslandFeel.peekMaxTrailingFromNotch + 0.5
+            print("peek wings: leading=\(Int(model.peekLeading)) trailing=\(Int(model.peekTrailing)) (needs \(Int(neededTrailing)), cap \(Int(trailingCap)))  fillerAligned=\(aligned) sizedRight=\(sizedRight) under450FromNotch=\(underEdgeCap)")
+            ok = ok && aligned && sizedRight && underEdgeCap
         } else {
             let pillCap = frame.width * IslandFeel.peekMaxPillFraction
             let fits = model.peekPillWidth < pillCap ||

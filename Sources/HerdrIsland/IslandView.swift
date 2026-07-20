@@ -55,7 +55,9 @@ enum IslandFeel {
     static let peekDuration: TimeInterval = 4.0
     static let peekMinWing: CGFloat = 110
     static let peekMaxLeadingFraction: CGFloat = 0.25   // of screen width
-    static let peekMaxTrailingFraction: CGFloat = 0.45  // of screen width
+    /// Max rightward extension measured from the RIGHT EDGE of the notch
+    /// (Elie's cap): clearance + trailing wing never exceed this.
+    static let peekMaxTrailingFromNotch: CGFloat = 450
     static let peekMaxPillFraction: CGFloat = 0.55      // non-notch single line
     static let peekNotchClearance: CGFloat = 16         // readable content stays this far from the notch filler
     static let peekQueueLimit = 5
@@ -182,7 +184,7 @@ final class IslandModel {
         )
         peekTrailing = min(
             max(IslandFeel.peekMinWing, topicW + 8 + wsW + 16),
-            screenWidth * IslandFeel.peekMaxTrailingFraction
+            IslandFeel.peekMaxTrailingFromNotch - IslandFeel.peekNotchClearance
         )
         peekPillWidth = min(
             14 + icon + 7 + nameW + 8 + statusW + 10 + topicW + 8 + wsW + 14,
