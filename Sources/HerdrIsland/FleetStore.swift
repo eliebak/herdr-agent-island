@@ -29,6 +29,10 @@ final class FleetStore {
     }
     @ObservationIgnored var onIslandToggle: ((Bool) -> Void)?
 
+    /// Fired on every done/blocked transition — feeds the island's
+    /// in-notch sneak-peek notifications.
+    @ObservationIgnored var onAgentEvent: ((PeekItem) -> Void)?
+
     private var statusByPane: [String: AgentStatus] = [:]
     private var hasLoadedOnce = false
     private var stream: EventStream?
@@ -112,12 +116,22 @@ final class FleetStore {
 
         let newAgents = snapshot.agents
         if hasLoadedOnce {
+            let workspaceLabels = Dictionary(
+                uniqueKeysWithValues: snapshot.workspaces.map { ($0.workspaceId, $0.displayLabel) }
+            )
             for agent in newAgents where agent.isAgent {
                 let old = statusByPane[agent.paneId]
                 let new = agent.agentStatus
                 guard old != new else { continue }
                 if new == .done || new == .blocked {
                     maybeNotify(agent: agent)
+                    onAgentEvent?(PeekItem(
+                        paneId: agent.paneId,
+                        agentLabel: agent.name ?? agent.agentLabel,
+                        workspaceLabel: workspaceLabels[agent.workspaceId] ?? agent.workspaceId,
+                        topic: agent.topic,
+                        status: new
+                    ))
                 } else if old == .done || old == .blocked {
                     notifier.clear(paneId: agent.paneId)
                 }

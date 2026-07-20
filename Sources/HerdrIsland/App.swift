@@ -7,7 +7,58 @@ enum Main {
             runProbe()
             return
         }
+        if CommandLine.arguments.contains("--probe-geometry") {
+            MainActor.assumeIsolated { runGeometryProbe() }
+            return
+        }
         HerdrIslandApp.main()
+    }
+
+    /// Headless check of the island's hover geometry: for each state,
+    /// computes the exact rect the controller tests the cursor against and
+    /// asserts it's centered in and contained by the fixed window.
+    @MainActor
+    private static func runGeometryProbe() {
+        let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main
+        let notch = NotchInfo.detect(from: screen)
+        let model = IslandModel(notch: notch)
+        let win = IslandWindowController.windowSize
+        guard let frame = screen?.frame else {
+            print("no screen"); exit(1)
+        }
+        let winX = frame.midX - win.width / 2
+        let winY = frame.maxY - win.height
+        print("screen: \(Int(frame.width))x\(Int(frame.height))  notch: \(notch.hasNotch ? "yes" : "no") \(Int(notch.width))x\(Int(notch.height))")
+        print("window: \(Int(win.width))x\(Int(win.height)) at (\(Int(winX)), \(Int(winY)))")
+
+        var ok = true
+        for (name, state) in [("compact", IslandModel.IslandState.compact),
+                              ("peeking", .peeking),
+                              ("expanded", .expanded)] {
+            model.setState(state, animation: nil)
+            let s = model.size
+            // The controller's hover rect, in window-local coordinates.
+            let hover = NSRect(
+                x: win.width / 2 - s.width / 2,
+                y: win.height - s.height,
+                width: s.width,
+                height: s.height
+            ).insetBy(dx: IslandFeel.hoverInset, dy: IslandFeel.hoverInset)
+            // The island rect itself must fit the window; the hover rect
+            // legitimately overhangs it by -hoverInset (hysteresis margin).
+            let island = hover.insetBy(dx: -IslandFeel.hoverInset, dy: -IslandFeel.hoverInset)
+            let contained = island.minX >= 0 && island.maxX <= win.width
+                && island.minY >= 0 && island.maxY <= win.height
+            let centered = abs((hover.midX) - win.width / 2) < 0.5
+            let atTop = abs(hover.maxY - (win.height - IslandFeel.hoverInset)) < 0.5
+            let screenRect = NSRect(x: winX + hover.minX, y: winY + hover.minY,
+                                    width: hover.width, height: hover.height)
+            print("\(name): island \(Int(s.width))x\(Int(s.height))  hover(screen) x=[\(Int(screenRect.minX)),\(Int(screenRect.maxX))] y=[\(Int(screenRect.minY)),\(Int(screenRect.maxY))]  centered=\(centered) topAnchored=\(atTop) inWindow=\(contained)")
+            ok = ok && centered && atTop && contained
+        }
+        model.setState(.compact, animation: nil)
+        print(ok ? "GEOMETRY PASS" : "GEOMETRY FAIL")
+        exit(ok ? 0 : 1)
     }
 
     /// Headless check of the data layer: fetch a snapshot and print the fleet.
@@ -67,7 +118,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 islandController = IslandWindowController(store: store)
             }
             islandController?.show()
+            store.onAgentEvent = { [weak self] item in
+                self?.islandController?.model.enqueuePeek(item)
+            }
         } else {
+            store.onAgentEvent = nil
             islandController?.hide()
             islandController = nil
         }

@@ -99,6 +99,17 @@ struct Envelope<T: Decodable>: Decodable {
     var error: APIErrorPayload?
 }
 
+/// One in-notch notification: an agent finished or blocked. Displayed as a
+/// Dynamic-Island-style side-wing peek (boring.notch sneak-peek pattern).
+struct PeekItem: Equatable, Identifiable {
+    let id = UUID()
+    let paneId: String
+    let agentLabel: String
+    let workspaceLabel: String
+    let topic: String
+    let status: AgentStatus
+}
+
 enum HerdrError: Error, CustomStringConvertible {
     case socketUnavailable(String)
     case protocolError(String)

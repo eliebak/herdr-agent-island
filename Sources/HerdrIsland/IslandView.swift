@@ -5,73 +5,96 @@ import Observation
 // MARK: - Feel knobs
 //
 // Every tunable that defines how the island FEELS lives here, with the
-// provenance of each number. Sources (verbatim from their repos):
+// provenance of each number. boring.notch is the reference for size,
+// motion, and the sneak-peek notification wings:
 //  · boring.notch ContentView.swift:123 —
 //      open  .spring(response: 0.42, dampingFraction: 0.8, blendDuration: 0)
 //      close .spring(response: 0.45, dampingFraction: 1.0, blendDuration: 0)
-//    plus a 100ms hover-out grace, a hover-open delay, fixed oversized
-//    window with content-only animation, shadow only while open.
-//  · Agent Island Theme/Animations.swift —
-//      openMorph  .spring(response: 0.42, dampingFraction: 0.82)  (same!)
-//      closeMorph .spring(response: 0.30, dampingFraction: 0.88)
-//    plus: content fades in easeOut(0.18) 60ms after the shape starts,
-//    fades out easeOut(0.10) BEFORE the shape shrinks, 0.45s hover-out
-//    grace with re-checks, haptic on hover-in.
-// Both projects converge on the same open spring; for close we take Agent
-// Island's faster 0.30 (boring.notch's 0.45 close reads as a slow fade,
-// which the brief forbids) at near-critical damping.
+//    sizing/matters.swift — closed notch = auxiliary-derived width + 4,
+//    height 32 (nonNotchHeight default, Constants.swift:91); sneak peeks
+//    animate with .smooth and auto-hide via a cancellable Task
+//    (BoringViewCoordinator.scheduleSneakPeekHide).
+//  · Agent Island Theme/Animations.swift — openMorph spring(0.42, 0.82)
+//    (converges with boring.notch), closeMorph spring(0.30, 0.88); content
+//    fades in easeOut(0.18) 60ms after the shape starts, fades out
+//    easeOut(0.10) BEFORE the shape shrinks.
 enum IslandFeel {
     // Springs — asymmetric: open has a hint of bounce, close snaps shut.
     static let openMorph = Animation.spring(response: 0.42, dampingFraction: 0.8, blendDuration: 0)
     static let closeMorph = Animation.spring(response: 0.30, dampingFraction: 0.95, blendDuration: 0)
+    /// boring.notch animates sneak-peeks with `.smooth`.
+    static let peekMorph = Animation.smooth(duration: 0.35)
 
-    // Content choreography (Agent Island's). Content fades in slightly after
-    // the shape starts growing, and fades out fully BEFORE the shape shrinks
-    // — the panel never shows squeezed content.
+    // Content choreography (Agent Island's).
     static let contentFadeIn = Animation.easeOut(duration: 0.18)
     static let contentFadeInDelay: TimeInterval = 0.06
     static let contentFadeOut = Animation.easeOut(duration: 0.10)
     static let collapseAfterFadeOut: TimeInterval = 0.10
     static let contentRiseOffset: CGFloat = -8
 
-    // Hover hysteresis. A short arm delay keeps a cursor merely crossing the
-    // top of the screen from popping the panel (boring.notch defaults to a
-    // deliberate 0.3s; we want it eager, so 80ms). The collapse grace rides
-    // out onHover flicker when the pointer crosses child views (boring.notch
-    // uses 100ms, Agent Island 450ms; the panel here is tall, so mid-range).
+    // Hover. Expansion arms only when the pointer is inside the island's
+    // CURRENT visible rect (controller-tracked, ±hoverInset hysteresis —
+    // NotchDrop's trick). Leaving must feel immediate: short grace, just
+    // enough to ride out a one-frame flicker (boring.notch uses 100ms).
     static let expandDelay: TimeInterval = 0.08
-    static let collapseGrace: TimeInterval = 0.35
+    static let collapseGrace: TimeInterval = 0.12
+    static let hoverInset: CGFloat = -4
 
-    // Geometry — Agent Island's: expanded panel body 800pt wide
-    // (IslandModel.expandedWidth), silhouette bottom radius 14, topCurl
-    // flares outside the body, header row 22pt sized into the notch strip,
-    // 30pt footer. Compact wings are wider than their 38pt logo tabs
-    // because ours carry a dot + count.
-    static let wingWidth: CGFloat = 72            // readable area beside the notch
-    static let compactPillWidth: CGFloat = 240    // non-notch fallback pill body
-    static let expandedWidth: CGFloat = 800       // panel body (Agent Island's)
+    // Geometry — compact dimensions cloned from boring.notch: closed width
+    // is the notch + 4pt, closed height 32 on non-notched displays; our
+    // wings extend beyond that because they carry a live count.
+    static let compactHeight: CGFloat = 32        // boring.notch nonNotchHeight
+    static let compactExtra: CGFloat = 4          // boring.notch notchWidth + 4
+    static let wingWidth: CGFloat = 44            // count wings beside the notch
+    static let compactPillWidth: CGFloat = 200    // non-notch fallback pill body
+
+    // Peek (in-notch notification) geometry: status + agent on the left
+    // wing, workspace + topic on the right (boring.notch battery-alert
+    // layout: content — black notch filler — content).
+    static let peekDuration: TimeInterval = 4.0
+    static let peekLeadingWing: CGFloat = 150
+    static let peekTrailingWing: CGFloat = 230
+    static let peekPillWidth: CGFloat = 460       // non-notch single-line pill
+    static let peekQueueLimit = 5
+
+    // Expanded panel (Agent Island's anatomy).
+    static let expandedWidth: CGFloat = 800
     static let expandedContentHeight: CGFloat = 360
     static let footerHeight: CGFloat = 30
     static let headerRowHeight: CGFloat = 22
-
-    // Expanded density.
     static let rowVerticalPadding: CGFloat = 5.5
-    static let contentSidePadding: CGFloat = 18   // Agent Island's panel inset
+    static let contentSidePadding: CGFloat = 18
 
     static let haptics = true
 }
 
-/// Geometry + expansion state for the island. The window controller and the
-/// hosting view's hitTest both read `size`, so the interactive region always
-/// matches what SwiftUI draws. Widths include the IslandShape topCurl flares
-/// (the body cedes `topCurl` per side, Agent Island convention).
+/// Geometry + state for the island. The window controller and the hosting
+/// view's hitTest both read `size`/`hoverRect`, so the interactive region
+/// always matches the CURRENT state's visible shape — never the oversized
+/// window canvas, never a stale rect from a previous state (the controller
+/// is re-synced via `onGeometryChange` on every state flip).
 @Observable
 @MainActor
 final class IslandModel {
-    enum IslandState { case compact, expanded }
+    enum IslandState: Equatable { case compact, peeking, expanded }
 
-    var state: IslandState = .compact
+    private(set) var state: IslandState = .compact
     private(set) var notch: NotchInfo
+    private(set) var currentPeek: PeekItem?
+
+    /// Written by the window controller's global mouse tracking; the view
+    /// reacts to changes. This is the ONLY hover source — SwiftUI onHover
+    /// on an animating frame reports stale/interpolated regions.
+    var pointerInside = false
+
+    /// Fired after every state/geometry change so the controller can
+    /// immediately re-evaluate click-through against the new rect.
+    @ObservationIgnored var onGeometryChange: (() -> Void)?
+    /// Focus request from a peek tap.
+    @ObservationIgnored var onFocusRequest: ((String) -> Void)?
+
+    private var peekQueue: [PeekItem] = []
+    private var peekTask: Task<Void, Never>?
 
     init(notch: NotchInfo) {
         self.notch = notch
@@ -79,21 +102,94 @@ final class IslandModel {
 
     func updateNotch(_ info: NotchInfo) {
         notch = info
+        onGeometryChange?()
+    }
+
+    func setState(_ new: IslandState, animation: Animation?) {
+        guard state != new else { return }
+        if let animation {
+            withAnimation(animation) { state = new }
+        } else {
+            state = new
+        }
+        onGeometryChange?()
+    }
+
+    // MARK: Peeks (boring.notch sneak-peek lifecycle)
+
+    func enqueuePeek(_ item: PeekItem) {
+        guard state != .expanded else { return }   // panel already shows everything
+        if state == .peeking {
+            if peekQueue.count < IslandFeel.peekQueueLimit {
+                peekQueue.append(item)
+            }
+            return
+        }
+        showPeek(item)
+    }
+
+    private func showPeek(_ item: PeekItem) {
+        currentPeek = item
+        setState(.peeking, animation: IslandFeel.peekMorph)
+        schedulePeekHide()
+    }
+
+    private func schedulePeekHide() {
+        peekTask?.cancel()
+        peekTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(IslandFeel.peekDuration * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.advancePeekQueue()
+        }
+    }
+
+    private func advancePeekQueue() {
+        guard state == .peeking else { return }
+        if !peekQueue.isEmpty {
+            let next = peekQueue.removeFirst()
+            withAnimation(IslandFeel.peekMorph) { currentPeek = next }
+            schedulePeekHide()
+        } else {
+            dismissPeek()
+        }
+    }
+
+    /// Ends the peek session (auto-timeout, tap, or hover-expand).
+    func dismissPeek(clearQueue: Bool = false) {
+        peekTask?.cancel()
+        peekTask = nil
+        if clearQueue { peekQueue.removeAll() }
+        if state == .peeking {
+            setState(.compact, animation: IslandFeel.closeMorph)
+        }
+        currentPeek = nil
+    }
+
+    // MARK: Geometry
+
+    /// Effective top-strip height: real notch, or boring.notch's 32pt.
+    var stripHeight: CGFloat {
+        notch.hasNotch ? notch.height : IslandFeel.compactHeight
     }
 
     var compactSize: CGSize {
         let body = notch.hasNotch
-            ? notch.width + IslandFeel.wingWidth * 2
+            ? notch.width + IslandFeel.compactExtra + IslandFeel.wingWidth * 2
             : IslandFeel.compactPillWidth
-        return CGSize(width: body + IslandShape.topCurl * 2, height: max(notch.height, 24))
+        return CGSize(width: body + IslandShape.topCurl * 2, height: stripHeight)
     }
 
-    /// Header zone replicates Agent Island's PanelHeader vertical math:
-    /// 4pt top padding + 22pt title row + enough bottom padding to clear
-    /// the physical notch line.
+    var peekSize: CGSize {
+        let body = notch.hasNotch
+            ? notch.width + IslandFeel.peekLeadingWing + IslandFeel.peekTrailingWing
+            : IslandFeel.peekPillWidth
+        return CGSize(width: body + IslandShape.topCurl * 2, height: stripHeight)
+    }
+
+    /// Agent Island's PanelHeader vertical math, on the effective strip.
     var headerZoneHeight: CGFloat {
         4 + IslandFeel.headerRowHeight
-            + min(14, max(0, notch.height - IslandFeel.headerRowHeight - 4))
+            + min(14, max(0, stripHeight - IslandFeel.headerRowHeight - 4))
     }
 
     var expandedSize: CGSize {
@@ -103,7 +199,13 @@ final class IslandModel {
         )
     }
 
-    var size: CGSize { state == .expanded ? expandedSize : compactSize }
+    var size: CGSize {
+        switch state {
+        case .compact: return compactSize
+        case .peeking: return peekSize
+        case .expanded: return expandedSize
+        }
+    }
 }
 
 struct IslandRootView: View {
@@ -122,15 +224,12 @@ struct IslandRootView: View {
     }
 }
 
-/// The island, in Agent Island's visual language: black IslandShape
-/// silhouette with top flares, SF Rounded type, the locked color tokens,
-/// tracked-uppercase section labels, chip pills, hairline-gradient footer,
-/// and the ultraThinMaterial frosted halo behind the expanded panel.
+/// The island, in Agent Island's visual language, boring.notch's dimensions
+/// and motion, with agent-event sneak-peek wings.
 struct IslandView: View {
     var model: IslandModel
     var store: FleetStore
 
-    @State private var hovering = false
     @State private var contentVisible = false
     @State private var hoverTask: Task<Void, Never>?
     @Namespace private var morph
@@ -145,20 +244,25 @@ struct IslandView: View {
                     IslandShape().stroke(IslandColor.hairline, lineWidth: 1)
                 }
 
-            if expanded {
+            switch model.state {
+            case .expanded:
                 expandedContent
                     .opacity(contentVisible ? 1 : 0)
                     .offset(y: contentVisible ? 0 : IslandFeel.contentRiseOffset)
                     .allowsHitTesting(contentVisible)
-            } else {
+            case .peeking:
+                if let peek = model.currentPeek {
+                    peekContent(peek)
+                        .id(peek.id)
+                        .transition(.opacity)
+                }
+            case .compact:
                 compactContent
             }
         }
         .frame(width: model.size.width, height: model.size.height)
         .background {
-            // Agent Island's frosted halo: a backdrop blur of the desktop
-            // behind the window, extended 9pt past the silhouette, faded in
-            // with the panel content.
+            // Agent Island's frosted halo behind the open panel.
             IslandShape()
                 .fill(.ultraThinMaterial)
                 .padding(-9)
@@ -167,8 +271,7 @@ struct IslandView: View {
                 .allowsHitTesting(false)
         }
         .background {
-            // Constant-parameter shadow (only opacity animates): animating
-            // shadow radius forces expensive re-renders mid-spring.
+            // Constant-parameter shadow (only opacity animates).
             IslandShape()
                 .fill(Color.black)
                 .shadow(color: .black.opacity(0.5), radius: 16, y: 6)
@@ -176,41 +279,41 @@ struct IslandView: View {
                 .allowsHitTesting(false)
         }
         .background {
-            // Agent Island's warning-severity static glow, on the compact
-            // silhouette while any agent is blocked.
+            // Warning-severity static glow while any agent is blocked.
             IslandShape()
                 .fill(Color.black)
                 .shadow(color: IslandColor.alertAmber.opacity(0.45), radius: 10, y: 2)
                 .opacity(!expanded && store.blockedCount > 0 ? 1 : 0)
                 .allowsHitTesting(false)
         }
-        .contentShape(Rectangle())
-        .onHover(perform: handleHover)
+        .onChange(of: model.pointerInside) { _, inside in
+            handleHover(inside)
+        }
     }
 
     // MARK: - Hover choreography
     //
-    // boring.notch's cancellable-task pattern (hoverTask?.cancel() on every
-    // hover flip is the debounce) driving Agent Island's timing. One task
-    // owns the pending transition, so a flicker can never strand the panel
-    // half-open or fire a stale collapse.
+    // Driven exclusively by the controller's pointer tracking against the
+    // current state's shape rect (never SwiftUI onHover — its tracking area
+    // follows the animating frame and reports stale enlarged regions right
+    // after an expand/collapse). boring.notch's cancellable-task pattern.
 
     private func handleHover(_ isHovering: Bool) {
-        hovering = isHovering
         hoverTask?.cancel()
         hoverTask = isHovering ? Task { await armExpand() } : Task { await armCollapse() }
     }
 
     private func armExpand() async {
-        guard model.state == .compact else { return }
+        guard model.state != .expanded else { return }
         try? await Task.sleep(nanoseconds: UInt64(IslandFeel.expandDelay * 1_000_000_000))
-        guard !Task.isCancelled, hovering, model.state == .compact else { return }
+        guard !Task.isCancelled, model.pointerInside, model.state != .expanded else { return }
         if IslandFeel.haptics {
             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         }
-        withAnimation(IslandFeel.openMorph) {
-            model.state = .expanded
-        }
+        // Hovering a peek means "show me everything": fold the peek session
+        // into the full panel.
+        model.dismissPeek(clearQueue: true)
+        model.setState(.expanded, animation: IslandFeel.openMorph)
         try? await Task.sleep(nanoseconds: UInt64(IslandFeel.contentFadeInDelay * 1_000_000_000))
         guard model.state == .expanded else { return }
         withAnimation(IslandFeel.contentFadeIn) {
@@ -218,35 +321,31 @@ struct IslandView: View {
         }
     }
 
-    /// Grace window rides out hover flicker; every step re-checks that the
-    /// cursor is still genuinely gone. Content fades out fully, THEN the
-    /// shape collapses — never both at once.
+    /// Short grace (boring.notch's ~100ms), then content fades out fully,
+    /// THEN the shape collapses.
     private func armCollapse() async {
         guard model.state == .expanded else { return }
         try? await Task.sleep(nanoseconds: UInt64(IslandFeel.collapseGrace * 1_000_000_000))
-        guard !Task.isCancelled, !hovering, model.state == .expanded else { return }
+        guard !Task.isCancelled, !model.pointerInside, model.state == .expanded else { return }
         withAnimation(IslandFeel.contentFadeOut) {
             contentVisible = false
         }
         try? await Task.sleep(nanoseconds: UInt64(IslandFeel.collapseAfterFadeOut * 1_000_000_000))
-        guard !Task.isCancelled, !hovering, model.state == .expanded else { return }
-        withAnimation(IslandFeel.closeMorph) {
-            model.state = .compact
-        }
+        guard !Task.isCancelled, !model.pointerInside, model.state == .expanded else { return }
+        model.setState(.compact, animation: IslandFeel.closeMorph)
     }
 
     private func collapseNow() {
         hoverTask?.cancel()
         contentVisible = false
-        withAnimation(IslandFeel.closeMorph) {
-            model.state = .compact
-        }
+        model.setState(.compact, animation: IslandFeel.closeMorph)
     }
 
     // MARK: - Compact
     //
-    // Wings either side of the notch, Agent Island compact-state style:
-    // status signal on the left flank, attention counts on the right.
+    // boring.notch dimensions. Left wing: working signal. Right wing:
+    // blocked only — the ✓ done count is deliberately absent (peeks carry
+    // that news; the count was noise).
 
     private var compactContent: some View {
         HStack(spacing: 0) {
@@ -260,50 +359,88 @@ struct IslandView: View {
             .frame(width: model.notch.hasNotch ? IslandFeel.wingWidth : nil)
 
             if model.notch.hasNotch {
-                Spacer(minLength: model.notch.width)
+                Spacer(minLength: model.notch.width + IslandFeel.compactExtra)
             } else {
                 Spacer()
             }
 
-            HStack(spacing: 10) {
-                if store.doneCount > 0 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 8, weight: .bold))
-                        Text("\(store.doneCount)")
-                            .font(IslandType.bodyNumber)
-                            .matchedGeometryEffect(id: "count.done", in: morph)
-                    }
-                    .foregroundStyle(IslandColor.sky)
-                }
+            HStack(spacing: 3) {
                 if store.blockedCount > 0 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "hand.raised.fill")
-                            .font(.system(size: 8, weight: .bold))
-                        Text("\(store.blockedCount)")
-                            .font(IslandType.bodyNumber)
-                            .matchedGeometryEffect(id: "count.blocked", in: morph)
-                    }
-                    .foregroundStyle(IslandColor.alertAmber)
-                }
-                if store.doneCount == 0 && store.blockedCount == 0 {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.system(size: 8, weight: .bold))
+                    Text("\(store.blockedCount)")
+                        .font(IslandType.bodyNumber)
+                        .matchedGeometryEffect(id: "count.blocked", in: morph)
+                } else {
                     Circle()
                         .fill(store.connected ? IslandColor.hint : IslandColor.alertRed)
                         .frame(width: 5, height: 5)
                 }
             }
+            .foregroundStyle(IslandColor.alertAmber)
             .frame(width: model.notch.hasNotch ? IslandFeel.wingWidth : nil)
         }
         .padding(.horizontal, 12 + IslandShape.topCurl)
         .frame(width: model.compactSize.width, height: model.compactSize.height)
     }
 
-    // MARK: - Expanded
+    // MARK: - Peek (in-notch notification)
     //
-    // Agent Island's panel anatomy: fixed header row sized into the notch
-    // strip (with a notch-width spacer hiding the middle), content area,
-    // fixed footer opening with a hairline gradient. Laid out at FINAL size
-    // and revealed by opacity only, so live updates can't reflow mid-spring.
+    // boring.notch battery-alert anatomy: content — black notch filler —
+    // content. Tells Elie WHICH agent: name on the left wing, workspace +
+    // live topic on the right. Tap → focus that pane.
+
+    private func peekContent(_ peek: PeekItem) -> some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 7) {
+                Image(systemName: peek.status == .blocked ? "hand.raised.fill" : "checkmark.circle.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(peek.status.islandColor)
+                Text(peek.agentLabel)
+                    .font(IslandType.providerTitle)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            .frame(
+                width: model.notch.hasNotch ? IslandFeel.peekLeadingWing - 12 : nil,
+                alignment: .leading
+            )
+
+            if model.notch.hasNotch {
+                Spacer(minLength: model.notch.width)
+            } else {
+                Text(peek.status == .blocked ? "needs input" : "finished")
+                    .font(IslandType.micro)
+                    .foregroundStyle(peek.status.islandColor)
+                    .padding(.horizontal, 8)
+            }
+
+            HStack(spacing: 6) {
+                Text(peek.workspaceLabel)
+                    .font(IslandType.label)
+                    .foregroundStyle(IslandColor.secondary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Text(peek.topic)
+                    .font(IslandType.rowTitle)
+                    .foregroundStyle(IslandColor.label)
+                    .lineLimit(1)
+            }
+            .frame(
+                width: model.notch.hasNotch ? IslandFeel.peekTrailingWing - 12 : nil,
+                alignment: model.notch.hasNotch ? .trailing : .leading
+            )
+        }
+        .padding(.horizontal, 12 + IslandShape.topCurl)
+        .frame(width: model.peekSize.width, height: model.peekSize.height)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            model.onFocusRequest?(peek.paneId)
+            model.dismissPeek(clearQueue: false)
+        }
+    }
+
+    // MARK: - Expanded (Agent Island's panel anatomy, unchanged)
 
     private var expandedContent: some View {
         VStack(spacing: 0) {
@@ -339,7 +476,7 @@ struct IslandView: View {
         }
         .frame(height: IslandFeel.headerRowHeight)
         .padding(.top, 4)
-        .padding(.bottom, min(14, max(0, model.notch.height - IslandFeel.headerRowHeight - 4)))
+        .padding(.bottom, min(14, max(0, model.stripHeight - IslandFeel.headerRowHeight - 4)))
     }
 
     private func headerCount(_ id: String, count: Int, icon: String, color: Color, word: String) -> some View {

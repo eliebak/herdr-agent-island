@@ -87,6 +87,16 @@ final class IslandWindowController {
         )
         host.autoresizingMask = [.width, .height]
         window.contentView = host
+
+        // Re-evaluate click-through the moment the island's rect changes —
+        // waiting for the next mouse-move would leave a stale hitbox right
+        // after an expand/collapse.
+        model.onGeometryChange = { [weak self] in
+            self?.updateMouseEventsBasedOnCursor()
+        }
+        model.onFocusRequest = { [weak store] paneId in
+            store?.focus(paneId: paneId)
+        }
     }
 
     func show() {
@@ -161,7 +171,12 @@ final class IslandWindowController {
         trackingTimer = nil
     }
 
-    private func updateMouseEventsBasedOnCursor() {
+    /// The single source of hover truth: tests the cursor against the
+    /// CURRENT state's shape rect (with NotchDrop's small outward inset as
+    /// hysteresis), flips click-through, and publishes `pointerInside` to
+    /// the model — the view never uses SwiftUI onHover for expansion, so an
+    /// animating frame can't report a stale enlarged region.
+    func updateMouseEventsBasedOnCursor() {
         let cursor = NSEvent.mouseLocation
         let win = window.frame
         let local = NSPoint(x: cursor.x - win.minX, y: cursor.y - win.minY)
@@ -172,10 +187,13 @@ final class IslandWindowController {
             y: win.height - size.height,
             width: size.width,
             height: size.height
-        )
+        ).insetBy(dx: IslandFeel.hoverInset, dy: IslandFeel.hoverInset)
         let inside = rect.contains(local)
         if window.ignoresMouseEvents == inside {
             window.ignoresMouseEvents = !inside
+        }
+        if model.pointerInside != inside {
+            model.pointerInside = inside
         }
         if inside && !window.isKeyWindow {
             window.makeKey()
