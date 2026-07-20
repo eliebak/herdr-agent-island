@@ -42,27 +42,29 @@ enum IslandFeel {
     static let expandDelay: TimeInterval = 0.08
     static let collapseGrace: TimeInterval = 0.35
 
-    // Geometry. Corner radii bracket boring.notch (closed bottom 14, opened
-    // bottom 24) / NotchDrop (8 → 32).
-    static let wingWidth: CGFloat = 84            // readable area beside the notch
-    static let compactPillWidth: CGFloat = 240    // non-notch fallback pill
-    static let compactRadius: CGFloat = 12
-    static let expandedWidth: CGFloat = 560
-    static let expandedHeight: CGFloat = 500
-    static let expandedRadius: CGFloat = 26
+    // Geometry — Agent Island's: expanded panel body 800pt wide
+    // (IslandModel.expandedWidth), silhouette bottom radius 14, topCurl
+    // flares outside the body, header row 22pt sized into the notch strip,
+    // 30pt footer. Compact wings are wider than their 38pt logo tabs
+    // because ours carry a dot + count.
+    static let wingWidth: CGFloat = 72            // readable area beside the notch
+    static let compactPillWidth: CGFloat = 240    // non-notch fallback pill body
+    static let expandedWidth: CGFloat = 800       // panel body (Agent Island's)
+    static let expandedContentHeight: CGFloat = 360
+    static let footerHeight: CGFloat = 30
+    static let headerRowHeight: CGFloat = 22
 
-    // Expanded typography / density.
-    static let rowTopicSize: CGFloat = 13.5
-    static let rowMetaSize: CGFloat = 11
-    static let rowVerticalPadding: CGFloat = 8
-    static let panelHorizontalPadding: CGFloat = 14
+    // Expanded density.
+    static let rowVerticalPadding: CGFloat = 5.5
+    static let contentSidePadding: CGFloat = 18   // Agent Island's panel inset
 
     static let haptics = true
 }
 
 /// Geometry + expansion state for the island. The window controller and the
 /// hosting view's hitTest both read `size`, so the interactive region always
-/// matches what SwiftUI draws.
+/// matches what SwiftUI draws. Widths include the IslandShape topCurl flares
+/// (the body cedes `topCurl` per side, Agent Island convention).
 @Observable
 @MainActor
 final class IslandModel {
@@ -80,51 +82,28 @@ final class IslandModel {
     }
 
     var compactSize: CGSize {
-        if notch.hasNotch {
-            return CGSize(width: notch.width + IslandFeel.wingWidth * 2, height: notch.height)
-        }
-        return CGSize(width: IslandFeel.compactPillWidth, height: max(notch.height, 24))
+        let body = notch.hasNotch
+            ? notch.width + IslandFeel.wingWidth * 2
+            : IslandFeel.compactPillWidth
+        return CGSize(width: body + IslandShape.topCurl * 2, height: max(notch.height, 24))
+    }
+
+    /// Header zone replicates Agent Island's PanelHeader vertical math:
+    /// 4pt top padding + 22pt title row + enough bottom padding to clear
+    /// the physical notch line.
+    var headerZoneHeight: CGFloat {
+        4 + IslandFeel.headerRowHeight
+            + min(14, max(0, notch.height - IslandFeel.headerRowHeight - 4))
     }
 
     var expandedSize: CGSize {
         CGSize(
-            width: max(compactSize.width, IslandFeel.expandedWidth),
-            height: IslandFeel.expandedHeight
+            width: max(compactSize.width, IslandFeel.expandedWidth + IslandShape.topCurl * 2),
+            height: headerZoneHeight + IslandFeel.expandedContentHeight + IslandFeel.footerHeight
         )
     }
 
     var size: CGSize { state == .expanded ? expandedSize : compactSize }
-}
-
-/// Rectangle with square top corners and rounded bottom corners — the notch
-/// housing silhouette. `radius` is animatable so the corners melt smoothly
-/// between the compact and expanded values during the morph.
-struct BottomRoundedRect: Shape {
-    var radius: CGFloat
-
-    var animatableData: CGFloat {
-        get { radius }
-        set { radius = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let r = min(radius, rect.height / 2, rect.width / 2)
-        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
-        p.addQuadCurve(
-            to: CGPoint(x: rect.maxX - r, y: rect.maxY),
-            control: CGPoint(x: rect.maxX, y: rect.maxY)
-        )
-        p.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
-        p.addQuadCurve(
-            to: CGPoint(x: rect.minX, y: rect.maxY - r),
-            control: CGPoint(x: rect.minX, y: rect.maxY)
-        )
-        p.closeSubpath()
-        return p
-    }
 }
 
 struct IslandRootView: View {
@@ -137,14 +116,16 @@ struct IslandRootView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // The island is an always-black surface regardless of system
+        // appearance; pin dark so semantic grays and materials read right.
+        .environment(\.colorScheme, .dark)
     }
 }
 
-/// The island: always-black housing (it blends with the physical notch, so
-/// it deliberately ignores light/dark appearance). One shape, one view tree —
-/// the silhouette springs between sizes while compact wings and the expanded
-/// panel crossfade, with the count chips morphing between the two layouts
-/// via matchedGeometryEffect.
+/// The island, in Agent Island's visual language: black IslandShape
+/// silhouette with top flares, SF Rounded type, the locked color tokens,
+/// tracked-uppercase section labels, chip pills, hairline-gradient footer,
+/// and the ultraThinMaterial frosted halo behind the expanded panel.
 struct IslandView: View {
     var model: IslandModel
     var store: FleetStore
@@ -158,11 +139,10 @@ struct IslandView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            BottomRoundedRect(radius: expanded ? IslandFeel.expandedRadius : IslandFeel.compactRadius)
+            IslandShape()
                 .fill(.black)
                 .overlay {
-                    BottomRoundedRect(radius: expanded ? IslandFeel.expandedRadius : IslandFeel.compactRadius)
-                        .stroke(Color.white.opacity(0.09), lineWidth: 1)
+                    IslandShape().stroke(IslandColor.hairline, lineWidth: 1)
                 }
 
             if expanded {
@@ -176,12 +156,32 @@ struct IslandView: View {
         }
         .frame(width: model.size.width, height: model.size.height)
         .background {
+            // Agent Island's frosted halo: a backdrop blur of the desktop
+            // behind the window, extended 9pt past the silhouette, faded in
+            // with the panel content.
+            IslandShape()
+                .fill(.ultraThinMaterial)
+                .padding(-9)
+                .blur(radius: 8)
+                .opacity(contentVisible ? 0.55 : 0)
+                .allowsHitTesting(false)
+        }
+        .background {
             // Constant-parameter shadow (only opacity animates): animating
             // shadow radius forces expensive re-renders mid-spring.
-            BottomRoundedRect(radius: expanded ? IslandFeel.expandedRadius : IslandFeel.compactRadius)
+            IslandShape()
                 .fill(Color.black)
                 .shadow(color: .black.opacity(0.5), radius: 16, y: 6)
                 .opacity(expanded ? 1 : 0)
+                .allowsHitTesting(false)
+        }
+        .background {
+            // Agent Island's warning-severity static glow, on the compact
+            // silhouette while any agent is blocked.
+            IslandShape()
+                .fill(Color.black)
+                .shadow(color: IslandColor.alertAmber.opacity(0.45), radius: 10, y: 2)
+                .opacity(!expanded && store.blockedCount > 0 ? 1 : 0)
                 .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
@@ -243,31 +243,19 @@ struct IslandView: View {
         }
     }
 
-    // MARK: - Shared chip (matched between compact wings and expanded header)
-
-    private func chip(_ id: String, count: Int, color: Color, icon: String, dimWhenZero: Bool = true) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 9, weight: .bold))
-            Text("\(count)")
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-        }
-        .foregroundStyle(count > 0 || !dimWhenZero ? color : Color.white.opacity(0.28))
-        .matchedGeometryEffect(id: id, in: morph)
-    }
-
     // MARK: - Compact
+    //
+    // Wings either side of the notch, Agent Island compact-state style:
+    // status signal on the left flank, attention counts on the right.
 
     private var compactContent: some View {
         HStack(spacing: 0) {
             HStack(spacing: 6) {
-                StatusDot(status: store.workingCount > 0 ? .working : .idle)
+                StatusDot(status: store.workingCount > 0 ? .working : .idle, size: 6)
                 Text("\(store.workingCount)")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(store.workingCount > 0 ? .white : .white.opacity(0.45))
-                    .matchedGeometryEffect(id: "chip.working", in: morph)
+                    .font(IslandType.bodyNumber)
+                    .foregroundStyle(store.workingCount > 0 ? .white : IslandColor.tertiary)
+                    .matchedGeometryEffect(id: "count.working", in: morph)
             }
             .frame(width: model.notch.hasNotch ? IslandFeel.wingWidth : nil)
 
@@ -279,75 +267,117 @@ struct IslandView: View {
 
             HStack(spacing: 10) {
                 if store.doneCount > 0 {
-                    chip("chip.done", count: store.doneCount, color: AgentStatus.done.color, icon: "checkmark")
+                    HStack(spacing: 3) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 8, weight: .bold))
+                        Text("\(store.doneCount)")
+                            .font(IslandType.bodyNumber)
+                            .matchedGeometryEffect(id: "count.done", in: morph)
+                    }
+                    .foregroundStyle(IslandColor.sky)
                 }
                 if store.blockedCount > 0 {
-                    chip("chip.blocked", count: store.blockedCount, color: AgentStatus.blocked.color, icon: "hand.raised.fill")
+                    HStack(spacing: 3) {
+                        Image(systemName: "hand.raised.fill")
+                            .font(.system(size: 8, weight: .bold))
+                        Text("\(store.blockedCount)")
+                            .font(IslandType.bodyNumber)
+                            .matchedGeometryEffect(id: "count.blocked", in: morph)
+                    }
+                    .foregroundStyle(IslandColor.alertAmber)
                 }
                 if store.doneCount == 0 && store.blockedCount == 0 {
                     Circle()
-                        .fill(store.connected ? Color.white.opacity(0.25) : Color.red.opacity(0.8))
+                        .fill(store.connected ? IslandColor.hint : IslandColor.alertRed)
                         .frame(width: 5, height: 5)
                 }
             }
             .frame(width: model.notch.hasNotch ? IslandFeel.wingWidth : nil)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 12 + IslandShape.topCurl)
         .frame(width: model.compactSize.width, height: model.compactSize.height)
     }
 
     // MARK: - Expanded
     //
-    // Laid out at FINAL size inside a fixed frame, revealed by opacity only —
-    // the panel never re-flows mid-spring, so live status updates during the
-    // morph can't cause layout jank.
+    // Agent Island's panel anatomy: fixed header row sized into the notch
+    // strip (with a notch-width spacer hiding the middle), content area,
+    // fixed footer opening with a hairline gradient. Laid out at FINAL size
+    // and revealed by opacity only, so live updates can't reflow mid-spring.
 
     private var expandedContent: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 16) {
+            header
+            fleetList
+            footer
+        }
+        .frame(width: model.expandedSize.width, height: model.expandedSize.height)
+    }
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                StatusDot(status: store.connected ? .working : .blocked, size: 6)
                 Text("Herdr")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                Circle()
-                    .fill(store.connected ? Color.green : Color.red)
-                    .frame(width: 6, height: 6)
-                Spacer()
-                HStack(spacing: 6) {
-                    Image(systemName: "play.fill").font(.system(size: 9, weight: .bold))
-                    Text("\(store.workingCount)")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .matchedGeometryEffect(id: "chip.working", in: morph)
-                }
-                .foregroundStyle(store.workingCount > 0 ? AgentStatus.working.color : Color.white.opacity(0.28))
-                chip("chip.done", count: store.doneCount, color: AgentStatus.done.color, icon: "checkmark")
-                chip("chip.blocked", count: store.blockedCount, color: AgentStatus.blocked.color, icon: "hand.raised.fill")
+                    .font(IslandType.providerTitle)
+                    .foregroundStyle(.white)
+                IslandChipLabel(text: "\(store.fleet.count) AGENTS")
             }
-            .padding(.horizontal, 20)
-            .frame(height: max(model.notch.hasNotch ? model.notch.height + 12 : 0, 44))
+            .padding(.leading, 16 + IslandShape.topCurl)
 
-            Rectangle()
-                .fill(Color.white.opacity(0.08))
-                .frame(height: 1)
-                .padding(.horizontal, IslandFeel.panelHorizontalPadding)
+            Spacer(minLength: model.notch.hasNotch ? model.notch.width : 12)
 
+            HStack(spacing: 12) {
+                headerCount("count.working", count: store.workingCount,
+                            icon: "play.fill", color: IslandColor.liveTeal, word: "working")
+                headerCount("count.done", count: store.doneCount,
+                            icon: "checkmark", color: IslandColor.sky, word: "done")
+                headerCount("count.blocked", count: store.blockedCount,
+                            icon: "hand.raised.fill", color: IslandColor.alertAmber, word: "blocked")
+            }
+            .padding(.trailing, 16 + IslandShape.topCurl)
+        }
+        .frame(height: IslandFeel.headerRowHeight)
+        .padding(.top, 4)
+        .padding(.bottom, min(14, max(0, model.notch.height - IslandFeel.headerRowHeight - 4)))
+    }
+
+    private func headerCount(_ id: String, count: Int, icon: String, color: Color, word: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 8, weight: .bold))
+            Text("\(count)")
+                .font(IslandType.bodyNumber)
+                .matchedGeometryEffect(id: id, in: morph)
+            Text(word)
+                .font(IslandType.caption)
+                .foregroundStyle(IslandColor.secondary)
+        }
+        .foregroundStyle(count > 0 ? color : IslandColor.tertiary)
+    }
+
+    private var fleetList: some View {
+        Group {
             if store.fleet.isEmpty {
-                Spacer()
-                Text(store.connected ? "No agents in the herd" : "herdr isn't running")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.4))
-                Spacer()
+                VStack {
+                    Spacer()
+                    Text(store.connected ? "No agents in the herd" : "herdr isn't running")
+                        .font(IslandType.rowTitle)
+                        .foregroundStyle(IslandColor.secondary)
+                    Spacer()
+                }
             } else {
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: 1) {
                         ForEach(store.workspaceOrder) { workspace in
                             let agents = store.agents(in: workspace)
                             if !agents.isEmpty {
-                                Text(workspace.displayLabel)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.38))
-                                    .padding(.horizontal, IslandFeel.panelHorizontalPadding + 8)
-                                    .padding(.top, 12)
+                                Text(workspace.displayLabel.uppercased())
+                                    .font(IslandType.sectionLabel)
+                                    .tracking(0.8)
+                                    .foregroundStyle(IslandColor.tertiary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.top, 11)
                                     .padding(.bottom, 3)
                                 ForEach(agents) { agent in
                                     IslandAgentRow(
@@ -357,19 +387,50 @@ struct IslandView: View {
                                         store.focus(paneId: agent.paneId)
                                         collapseNow()
                                     }
-                                    .padding(.horizontal, IslandFeel.panelHorizontalPadding)
                                 }
                             }
                         }
                     }
-                    .padding(.bottom, 14)
+                    .padding(.top, 2)
+                    .padding(.bottom, 10)
                 }
             }
         }
-        .frame(width: model.expandedSize.width, height: model.expandedSize.height)
+        .padding(.horizontal, IslandFeel.contentSidePadding + IslandShape.topCurl)
+        .frame(height: IslandFeel.expandedContentHeight)
+    }
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            LinearGradient(
+                colors: [.clear, IslandColor.hairline, IslandColor.hairline, .clear],
+                startPoint: .leading, endPoint: .trailing
+            )
+            .frame(height: 1)
+            .padding(.horizontal, 22 + IslandShape.topCurl)
+
+            HStack {
+                Text("click an agent to focus \(store.activator.terminalName)")
+                    .font(IslandType.caption)
+                    .foregroundStyle(IslandColor.secondary)
+                Spacer()
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(store.connected ? IslandColor.liveTeal : IslandColor.alertRed)
+                        .frame(width: 4, height: 4)
+                    Text(store.connected ? "live" : "reconnecting…")
+                        .font(IslandType.caption)
+                        .foregroundStyle(IslandColor.secondary)
+                }
+            }
+            .padding(.horizontal, 16 + IslandShape.topCurl)
+            .frame(maxHeight: .infinity)
+        }
+        .frame(height: IslandFeel.footerHeight)
     }
 }
 
+/// Single-line fleet row at Agent Island density: dot · topic · tab · status.
 struct IslandAgentRow: View {
     let agent: AgentInfo
     let tabLabel: String
@@ -377,37 +438,37 @@ struct IslandAgentRow: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            StatusDot(status: agent.agentStatus)
-            VStack(alignment: .leading, spacing: 2.5) {
-                Text(agent.topic)
-                    .font(.system(size: IslandFeel.rowTopicSize, weight: .medium))
-                    .foregroundStyle(agent.agentStatus == .idle ? Color.white.opacity(0.55) : .white)
-                    .lineLimit(1)
-                HStack(spacing: 5) {
-                    Text(agent.agentLabel)
-                    Text("·").foregroundStyle(.white.opacity(0.2))
-                    Text(tabLabel).lineLimit(1)
-                    Text("·").foregroundStyle(.white.opacity(0.2))
-                    Text(agent.agentStatus.word)
-                        .foregroundStyle(agent.agentStatus.color.opacity(0.9))
-                }
-                .font(.system(size: IslandFeel.rowMetaSize))
-                .foregroundStyle(.white.opacity(0.45))
+        HStack(spacing: 10) {
+            StatusDot(status: agent.agentStatus, size: 7)
+            Text(agent.topic)
+                .font(IslandType.rowTitle)
+                .foregroundStyle(agent.agentStatus == .idle ? IslandColor.label : .white)
+                .lineLimit(1)
+            if let name = agent.agent {
+                IslandChipLabel(text: name.uppercased(),
+                                tint: name == "claude" ? IslandColor.claude : IslandColor.chipText)
             }
-            Spacer(minLength: 6)
+            Spacer(minLength: 8)
+            Text(tabLabel)
+                .font(IslandType.label)
+                .foregroundStyle(IslandColor.secondary)
+                .lineLimit(1)
+            Text(agent.agentStatus.word)
+                .font(IslandType.micro)
+                .foregroundStyle(agent.agentStatus.islandColor)
+                .frame(width: 74, alignment: .trailing)
             Image(systemName: "arrow.up.forward")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.6))
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(IslandColor.label)
                 .opacity(hovering ? 1 : 0)
         }
-        .padding(.horizontal, 11)
+        .padding(.horizontal, 10)
         .padding(.vertical, IslandFeel.rowVerticalPadding)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.white.opacity(hovering ? 0.1 : 0))
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color.white.opacity(hovering ? 0.06 : 0))
         )
-        .contentShape(RoundedRectangle(cornerRadius: 9))
+        .contentShape(RoundedRectangle(cornerRadius: 7))
         .onHover { hovering = $0 }
         .onTapGesture(perform: onFocus)
     }

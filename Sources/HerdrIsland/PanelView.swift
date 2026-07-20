@@ -1,11 +1,14 @@
 import SwiftUI
 
 extension AgentStatus {
+    /// Agent Island tokens for the live states (consistent across the menu
+    /// panel and the island); semantic grays for the quiet ones so the
+    /// menu-bar panel keeps adapting to light/dark.
     var color: Color {
         switch self {
-        case .working: return .green
-        case .blocked: return .orange
-        case .done: return .cyan
+        case .working: return IslandColor.liveTeal
+        case .blocked: return IslandColor.alertAmber
+        case .done: return IslandColor.sky
         case .idle: return Color.secondary.opacity(0.55)
         case .unknown: return Color.secondary.opacity(0.3)
         }
@@ -14,12 +17,13 @@ extension AgentStatus {
 
 struct StatusDot: View {
     let status: AgentStatus
+    var size: CGFloat = 8
     @State private var pulsing = false
 
     var body: some View {
         Circle()
             .fill(status.color)
-            .frame(width: 8, height: 8)
+            .frame(width: size, height: size)
             .overlay {
                 if status == .working {
                     Circle()
