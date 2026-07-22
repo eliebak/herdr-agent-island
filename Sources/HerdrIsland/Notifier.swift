@@ -1,7 +1,7 @@
 import Foundation
 import UserNotifications
 
-/// Visual-only notifications (Elie keeps sounds off). One notification per
+/// Visual-only notifications (no sound, by design). One notification per
 /// pane, replaced in place; cleared as soon as the pane is seen.
 ///
 /// UNUserNotificationCenter requires a real app bundle — when running the bare

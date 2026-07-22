@@ -114,7 +114,7 @@ final class FleetStore {
     var blockedCount: Int { fleet.filter { $0.agentStatus == .blocked }.count }
     var doneCount: Int { fleet.filter { $0.agentStatus == .done }.count }
 
-    /// Agents waiting on Elie: finished-unseen plus blocked.
+    /// Agents waiting on you: finished-unseen plus blocked.
     var waitingCount: Int { doneCount + blockedCount }
 
     func agents(in workspace: WorkspaceInfo) -> [AgentInfo] {
@@ -182,10 +182,6 @@ final class FleetStore {
     private func apply(_ snapshot: Snapshot) {
         connected = true
         lastError = nil
-        if ProcessInfo.processInfo.environment["HERDR_ISLAND_DEBUG"] != nil {
-            let test = snapshot.agents.first { $0.paneId == "wP:p3" }
-            IslandLog.log("apply: \(snapshot.agents.count) agents, wP:p3=\(test?.agentStatus.rawValue ?? "absent") loaded=\(hasLoadedOnce)")
-        }
 
         let newAgents = snapshot.agents
         if hasLoadedOnce {
@@ -230,7 +226,7 @@ final class FleetStore {
     }
 
     private func maybeNotify(agent: AgentInfo) {
-        // Skip only when Elie is verifiably already looking at this pane.
+        // Skip only when the user is verifiably already looking at this pane.
         if agent.focused && activator.isTerminalFrontmost { return }
         let label = agent.name ?? agent.agentLabel
         let title = agent.agentStatus == .blocked ? "\(label) needs attention" : "\(label) finished"

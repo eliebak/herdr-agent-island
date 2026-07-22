@@ -55,8 +55,8 @@ enum IslandFeel {
     static let peekDuration: TimeInterval = 4.0
     static let peekMinWing: CGFloat = 110
     static let peekMaxLeadingFraction: CGFloat = 0.25   // of screen width
-    /// Max rightward extension measured from the RIGHT EDGE of the notch
-    /// (Elie's cap): clearance + trailing wing never exceed this.
+    /// Max rightward extension measured from the RIGHT EDGE of the notch:
+    /// clearance + trailing wing never exceed this.
     static let peekMaxTrailingFromNotch: CGFloat = 450
     static let peekMaxPillFraction: CGFloat = 0.55      // non-notch single line
     static let peekNotchClearance: CGFloat = 16         // readable content stays this far from the notch filler
@@ -170,11 +170,9 @@ final class IslandModel {
         currentPeek = item
         setState(.peeking, animation: IslandFeel.peekMorph)
         schedulePeekHide()
-        let line = "island peek: agent=\(item.agentLabel) status=\(item.status.rawValue) topic=\(item.topic)"
+        IslandLog.log("island peek: agent=\(item.agentLabel) status=\(item.status.rawValue) topic=\(item.topic)"
             + String(format: " leading=%.0f trailing=%.0f pill=%.0f offset=%.0f width=%.0f",
-                     peekLeading, peekTrailing, peekPillWidth, xOffset, peekSize.width)
-        NSLog("%@", line)
-        IslandLog.log(line)
+                     peekLeading, peekTrailing, peekPillWidth, xOffset, peekSize.width))
     }
 
     /// Content-sized wings: measure the actual strings at their render
@@ -451,7 +449,7 @@ struct IslandView: View {
     // MARK: - Compact
     //
     // boring.notch dimensions, zero motion by design (ambient, not busy).
-    // Left wing: how many agents are WAITING on Elie (done-unseen +
+    // Left wing: how many agents are WAITING on you (done-unseen +
     // blocked) — fixed blue dot + count, empty when none. Blocked is
     // folded into that number, so the right wing stays minimal: just the
     // connection hint (red when herdr is unreachable), plus the static
@@ -521,7 +519,7 @@ struct IslandView: View {
     // MARK: - Peek (in-notch notification)
     //
     // boring.notch battery-alert anatomy: content — black notch filler —
-    // content. Tells Elie WHICH agent: name on the left wing, workspace +
+    // content. Tells you WHICH agent: name on the left wing, workspace +
     // live topic on the right. Tap → focus that pane.
 
     /// Wings sized to content by the model; the TOPIC is the payload (full

@@ -124,12 +124,18 @@ extension AgentStatus {
 
 /// Append-only debug log at ~/Library/Logs/HerdrIsland.log — the unified
 /// log redacts dynamic NSLog content as <private>, so peek/hover events
-/// would be unobservable there.
+/// would be unobservable there. Opt-in: only written when the app is
+/// launched with HERDR_ISLAND_DEBUG set (log lines include pane topics,
+/// and an always-on append-only file would grow without bound).
 enum IslandLog {
+    private static let enabled =
+        ProcessInfo.processInfo.environment["HERDR_ISLAND_DEBUG"] != nil
+
     private static let url = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/HerdrIsland.log")
 
     static func log(_ message: String) {
+        guard enabled else { return }
         let stamp = ISO8601DateFormatter().string(from: Date())
         let line = "\(stamp) \(message)\n"
         guard let data = line.data(using: .utf8) else { return }

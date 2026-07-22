@@ -217,7 +217,7 @@ final class IslandWindowController {
     /// Membership on the screen is by window center, so a fullscreen space
     /// on one display never hides the island on another. Known limitation:
     /// with "auto-hide menu bar" enabled, a zoomed window can fill the
-    /// exact frame and read as fullscreen (Elie doesn't auto-hide).
+    /// exact frame and read as fullscreen.
     static func isFullscreenSpaceActive(on screen: NSScreen?) -> Bool {
         guard let screen else { return false }
         let frame = screen.frame
